@@ -66,7 +66,7 @@ const { renderSide, renderTabBody, refreshCheck } = (() => {
       </div>`);
       return;
     }
-    side.insertAdjacentHTML('afterbegin', sideHeader());
+    side.insertAdjacentHTML('afterbegin', (S.reading ? SideBySide.returnButton() : '') + sideHeader());
     const body = files && !files.hidden ? files : document.createElement('div');
     if (!body.isConnected) side.append(body);
     body.classList.add('tab-body');
@@ -97,7 +97,9 @@ const { renderSide, renderTabBody, refreshCheck } = (() => {
           <details class="sim">
             <summary><span class="sim-t">${i + 1}. ${esc(oq.title)}</span><span class="sim-s">${esc(op.name)} · ${fmt(measure(oq.content, oq.limit))}${UNIT_LABEL[oq.limit.unit]}</span></summary>
             <div class="sim-body">${esc(oq.content) || '<span class="muted">(비어 있음)</span>'}</div>
-            <div class="sim-foot"><a href="#/p/${op.id}/${oq.id}">이 문항 열기</a> <button class="link-btn" data-act="copy-text" data-pid="${op.id}" data-qid="${oq.id}">본문 복사</button></div>
+            <div class="sim-foot"><a href="#/p/${op.id}/${oq.id}">이 문항 열기</a>
+              <button class="link-btn" data-act="read-next" data-pid="${esc(op.id)}" data-qid="${esc(oq.id)}">옆에 열기</button>
+              <button class="link-btn" data-act="copy-text" data-pid="${op.id}" data-qid="${oq.id}">본문 복사</button></div>
           </details>`).join('') : '<p class="muted small">제목이 비슷한 문항이 다른 지원서에 생기면 여기에 표시됩니다. 예전 답변을 다시 활용할 때 쓰세요.</p>'}
       </div>`;
   }

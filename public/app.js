@@ -160,6 +160,7 @@ const S = {
   materials: [],
   route: { view: 'home' },
   current: null, // { pid, qid }
+  reading: null, // 현재 지원서에만 붙는 읽기 전용 참고 문항
   dirty: new Set(), // 저장 안 된 지원서 id
   recoveryDrafts: new Map(), // 서버본과 달라 사용자가 확인해야 하는 브라우저 임시본
   matDirty: false,
@@ -186,7 +187,8 @@ function applyTheme() {
 }
 applyTheme();
 
-function savePrefs() { store.set('prefs', S.prefs); }
+// 나란히 보면서 바꾼 패널 구성은 이번에만, 글꼴과 마지막 작성 문항은 평소처럼 저장한다.
+function savePrefs() { store.set('prefs', S.reading ? { ...S.prefs, ...S.reading.before } : S.prefs); }
 
 // ---------- 패널 너비 · 접기 ----------
 // 왼쪽 메뉴(nav), 문항 목록(ql), 오른쪽 패널(side). 너비는 prefs.layout에 저장, 비어 있으면 기본값.
@@ -412,6 +414,7 @@ function showPicked() {
 
 function render() {
   const v = S.route.view;
+  if (S.reading && v !== 'project') SideBySide.leave();
   if (v !== 'project') S.current = null;
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
@@ -431,6 +434,7 @@ function render() {
 
 function renderProject() {
   const p = findProject(S.route.pid);
+  if (S.reading) SideBySide.reconcile(p);
   if (!p) {
     $('#main').innerHTML = `<div class="page"><p>지원서를 찾을 수 없습니다. <a href="#/">홈으로</a></p></div>`;
     S.current = null;
@@ -469,6 +473,7 @@ function renderProject() {
       <div class="ph-actions" ${draft ? 'inert' : ''}>
         ${p.url ? `<a class="btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">지원 페이지 ↗</a>` : ''}
         <button class="btn ghost" data-act="read-project">전체 읽기</button>
+        ${q ? `<button class="btn ghost read-picker" data-act="read-picker" aria-haspopup="dialog">${toolIcon('split')}나란히 보기</button>` : ''}
         <button class="btn ghost" data-act="export-project">내보내기</button>
         <a class="btn ghost" href="#/reuse/${p.id}" title="이 양식으로 새 지원서 만들기">양식 재사용</a>
         <button class="btn ghost" data-act="project-settings">지원서 설정</button>
@@ -478,7 +483,7 @@ function renderProject() {
     <div class="proj-body ${q ? '' : 'no-q'}" ${draft ? 'inert' : ''}>
       <nav class="qlist" aria-label="문항 목록">
         ${p.questions.map((x, i) => qItemHtml(p, x, i)).join('')}
-        ${submitted ? '' : '<button class="btn ghost small add-q" data-act="add-question">+ 문항 추가</button>'}
+        ${submitted ? '' : '<button class="btn ghost small add-q" data-act="add-question" aria-label="문항 추가" title="문항 추가">+ <span>문항 추가</span></button>'}
       </nav>
       <div class="rz" data-rz="ql" role="separator" aria-orientation="vertical" aria-label="문항 목록 너비 조절" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 기본값"></div>
       ${q ? `
@@ -538,6 +543,7 @@ function renderProject() {
     bindAnnotations(ed, q);
     applyEditorPrefs();
     updateCounter();
+    if (S.reading) SideBySide.mount();
     renderSide();
   }
   setSaveState(S.saveState);
@@ -572,7 +578,8 @@ function qItemHtml(p, q, i) {
   const v = measure(q.content, q.limit), max = Number(q.limit.max) || 0;
   const w = max ? Math.min(100, (v / max) * 100) : v ? 100 : 0;
   const st = meterState(v, q.limit);
-  return `<a class="qitem ${S.current?.qid === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" data-qid="${q.id}">
+  const label = `${i + 1}번 ${q.title || '제목 없음'} · ${fmt(v)}${max ? '/' + fmt(max) : ''}${UNIT_LABEL[q.limit.unit]}`;
+  return `<a class="qitem ${S.current?.qid === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" data-qid="${q.id}" title="${esc(label)}" aria-label="${esc(label)}">
     <span class="qn">${i + 1}</span>
     <span class="qbody">
       <span class="qt">${esc(q.title || '제목 없음')}</span>

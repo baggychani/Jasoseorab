@@ -443,7 +443,7 @@ const WorkspaceTabs = (() => {
         state.pair = [];
       }));
       else if (!current) action('doc-split', halves, '옆에 열기', () => open(t, beside()));
-      action('doc-close', '×', '탭 닫기', () => close(t));
+      action('doc-close', '×', current ? '탭 닫기 (Ctrl+W)' : '탭 닫기', () => close(t));
       return group;
     });
     list.replaceChildren(...buttons);
@@ -596,6 +596,16 @@ const WorkspaceTabs = (() => {
   function beside() {
     return split(S.tabs) && S.tabs.pair[1] === S.tabs.active ? 0 : 1;
   }
+
+  // 앱 창에서는 Ctrl+W도 여기로 먼저 온다. 탭을 닫는 키를 계속 누르고 있어도 창까지 닫히지 않게 한다.
+  let closing = false;
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'KeyW' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (!e.repeat) closing = !!S.tabs;
+    if (!closing) return;
+    e.preventDefault();
+    if (!e.repeat && !$('#modal-root').children.length) close(S.tabs.active);
+  }, true);
 
   document.addEventListener('mousedown', e => {
     if (!curQuestion() || !e.target.closest(source)) return;

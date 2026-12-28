@@ -580,6 +580,26 @@ test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 �
   assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2026', 2), false);
 });
 
+test('Ctrl+W는 탭이 있을 때만 앱이 받고 길게 눌러도 창을 닫지 않는다', () => {
+  const { S, run, emit } = page();
+  run(script('workspace-tabs'));
+  function taken(repeat, more) {
+    let stopped = false;
+    const e = { code: 'KeyW', key: 'ㅈ', ctrlKey: true, repeat, target: {}, preventDefault() { stopped = true; }, ...more };
+    emit('keydown', e);
+    return stopped;
+  }
+  S.route = { view: 'project' };
+  assert.equal(taken(false), false);
+  S.tabs = { active: {}, items: [] };
+  assert.equal(taken(false, { shiftKey: true }), false);
+  assert.equal(taken(false), true);
+  S.tabs = null;
+  assert.equal(taken(true), true);
+  assert.equal(taken(false), false);
+  assert.equal(taken(true), false);
+});
+
 test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {
   const { S, run } = page();
   const { reconcile } = run(script('workspace-tabs') + '\nWorkspaceTabs');

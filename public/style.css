@@ -372,6 +372,11 @@ i.st-ok, i.st-under, i.st-over, i.st-empty { background: var(--c) !important; }
 .sr-meta { font-size: 12px; color: var(--accent); font-weight: 550; }
 .sr-title { font-size: 16px; font-weight: 600; letter-spacing: -.026em; }
 .sr-snip { font-size: 13.5px; color: var(--text-2); line-height: 1.65; }
+.sresult { position: relative; }
+.sr-beside { position: absolute; top: 12px; right: 14px; }
+@media (hover: hover) {
+  .sresult:not(:hover, :focus-within) .sr-beside { opacity: 0; }
+}
 .search mark { background: linear-gradient(transparent 47%, color-mix(in srgb, var(--marker) 75%, transparent) 47%); }
 mark { background: var(--warn-soft); color: inherit; padding: 0 1px; border-radius: 2px; }
 

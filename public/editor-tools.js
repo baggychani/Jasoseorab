@@ -97,7 +97,7 @@ const { renderSide, renderTabBody, refreshCheck } = (() => {
           <details class="sim">
             <summary><span class="sim-t">${i + 1}. ${esc(oq.title)}</span><span class="sim-s">${esc(op.name)} · ${fmt(measure(oq.content, oq.limit))}${UNIT_LABEL[oq.limit.unit]}</span></summary>
             <div class="sim-body">${esc(oq.content) || '<span class="muted">(비어 있음)</span>'}</div>
-            <div class="sim-foot"><a draggable="true" data-pid="${op.id}" data-qid="${oq.id}" href="#/p/${op.id}/${oq.id}">이 문항 열기</a>
+            <div class="sim-foot"><a draggable="true" data-pid="${op.id}" data-qid="${oq.id}" href="#/p/${op.id}/${oq.id}" title="쓰던 글은 그대로 두고 옆에 열기 · Ctrl+클릭으로 새 탭">옆에 열기</a>
               <button class="link-btn" data-act="copy-text" data-pid="${op.id}" data-qid="${oq.id}">본문 복사</button></div>
           </details>`).join('') : '<p class="muted small">제목이 비슷한 문항이 다른 지원서에 생기면 여기에 표시됩니다. 예전 답변을 다시 활용할 때 쓰세요.</p>'}
       </div>`;

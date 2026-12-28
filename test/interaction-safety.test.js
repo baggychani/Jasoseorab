@@ -321,9 +321,10 @@ test('소재를 삭제하는 동안 문항 연결을 숨기고 같은 ID를 되�
 });
 
 test('답변 검색은 쉼표와 공백을 섞어도 모든 검색어를 포함한 문항만 강조한다', () => {
-  const { nodes, run, S } = page();
+  const { ctx, nodes, run, S } = page();
   run(script('search'));
-  let input;
+  let input, writing = null;
+  ctx.WorkspaceTabs = { writing: () => writing };
   nodes['#main'] = {};
   nodes['#search-input'] = { addEventListener: (_, fn) => { input = fn; } };
   const results = nodes['#search-results'] = { replaceChildren() { this.innerHTML = ''; } };
@@ -341,6 +342,10 @@ test('답변 검색은 쉼표와 공백을 섞어도 모든 검색어를 포함�
   assert.equal(search(', 리더십，、 봉사,, 봉사 '), result);
   assert.match(search('리더십, 봉사, 갈등'), /결과가 없습니다/);
   assert.equal(search(' ,，、 '), '');
+  // 쓰던 글이 있을 때만, 그 글을 뺀 결과에 옆에 여는 버튼을 둔다.
+  assert.doesNotMatch(search('봉사'), /open-beside/);
+  writing = { pid: 'p', qid: 'q1' };
+  assert.deepEqual(search('봉사').match(/data-act="open-beside" data-pid="p" data-qid="q\d"/g), ['data-act="open-beside" data-pid="p" data-qid="q2"']);
 });
 
 test('모달은 첫 입력에 포커스를 주고 변경된 값만 닫기 전에 확인한 뒤 실행 버튼으로 돌아간다', async () => {
@@ -511,6 +516,20 @@ test('분할은 최대 두 문항이며 다른 탭을 거쳐도 좌우 순서와
   assert.deepEqual(state.items, [a, c]);
 });
 
+test('찾은 답변을 옆에 열어도 쓰던 문항을 계속 고르고 있던 탭은 지우지 않는다', () => {
+  const { run } = page();
+  const { place, visible } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const [a, b, c] = ['1', '2', '3'].map(qid => ({ pid: 'A', qid }));
+  const state = { items: [a], active: a, pair: [] };
+  place(state, b, 1, true);
+  assert.equal(state.active, a);
+  assert.deepEqual([...visible(state)], [a, b]);
+  place(state, c, 1, true);
+  assert.equal(state.active, a);
+  assert.deepEqual([...visible(state)], [a, c]);
+  assert.deepEqual(state.items, [a, b, c]);
+});
+
 test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작하고 선택한 구간을 복원한다', () => {
   const { ctx, run } = page();
   ctx.InputEvent = class { constructor(type, init) { this.type = type; Object.assign(this, init); } };
@@ -522,11 +541,11 @@ test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작�
       addEventListener(type, fn) { handlers[type] = fn; },
       dispatchEvent(e) { handlers[e.type](e); },
       setSelectionRange(a, b, dir) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = dir; },
-      write(text) {
-        handlers.beforeinput({ inputType: 'insertText' });
+      write(text, inputType = 'insertText') {
+        handlers.beforeinput({ inputType });
         this.value = text;
         this.setSelectionRange(text.length, text.length, 'none');
-        handlers.input({ inputType: 'insertText' });
+        handlers.input({ inputType });
       },
       key(key) { handlers.keydown({ key, ctrlKey: true, preventDefault: noop }); },
     };
@@ -546,6 +565,29 @@ test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작�
   b.write('새 답변');
   b.key('y');
   assert.equal(b.value, '새 답변');
+  // 끌어 옮긴 글은 한 번에 제자리로 돌아온다.
+  b.write('새', 'deleteByDrag');
+  b.write('답변 새', 'insertFromDrop');
+  b.key('z');
+  assert.equal(b.value, '새 답변');
+});
+
+test('답변에서 선택한 글을 다른 칸으로 끌면 원래 답변에 남기고 같은 답변 안에서는 옮긴다', () => {
+  const { run, emit } = page();
+  run(script('answer-history'));
+  const field = answer => ({ matches: () => answer });
+  const from = field(true), other = field(true), memo = field(false);
+  function removes(source, target) {
+    let kept = false;
+    emit('dragover', { target, preventDefault: noop });
+    emit('beforeinput', { inputType: 'deleteByDrag', target: source,
+      preventDefault() { kept = true; }, stopImmediatePropagation: noop });
+    return !kept;
+  }
+  assert.equal(removes(from, other), false);
+  assert.equal(removes(from, memo), false);
+  assert.equal(removes(from, from), true);
+  assert.equal(removes(memo, from), true);
 });
 
 test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 함께 찾는다', () => {
@@ -555,6 +597,26 @@ test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 �
   assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2025', 2), true);
   assert.equal(matchesQuestion(words, '세종학당재단 12번 지원 동기 2025', 12), false);
   assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2026', 2), false);
+});
+
+test('Ctrl+W는 탭이 있을 때만 앱이 받고 길게 눌러도 창을 닫지 않는다', () => {
+  const { S, run, emit } = page();
+  run(script('workspace-tabs'));
+  function taken(repeat, more) {
+    let stopped = false;
+    const e = { code: 'KeyW', key: 'ㅈ', ctrlKey: true, repeat, target: {}, preventDefault() { stopped = true; }, ...more };
+    emit('keydown', e);
+    return stopped;
+  }
+  S.route = { view: 'project' };
+  assert.equal(taken(false), false);
+  S.tabs = { active: {}, items: [] };
+  assert.equal(taken(false, { shiftKey: true }), false);
+  assert.equal(taken(false), true);
+  S.tabs = null;
+  assert.equal(taken(true), true);
+  assert.equal(taken(false), false);
+  assert.equal(taken(true), false);
 });
 
 test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {

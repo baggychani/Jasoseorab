@@ -4,6 +4,15 @@
 // 탭을 열기 전에 쓴 부분도 탭에서 되돌릴 수 있게 첫 입력부터 기록한다.
 const tabEditors = new WeakSet();
 
+// 선택한 글을 다른 칸으로 끌면 브라우저가 원래 답변에서 지운다. 같은 답변 안에서 옮길 때만 지우게 한다.
+let draggedOver;
+window.addEventListener('dragover', e => { draggedOver = e.target; }, true);
+window.addEventListener('beforeinput', e => {
+  if (e.inputType !== 'deleteByDrag' || e.target === draggedOver || !e.target.matches('.answer-wrap textarea')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+
 function bindAnswerHistory(ed) {
   const undo = [], redo = [];
   const snapshot = () => ({
@@ -57,13 +66,15 @@ function bindAnswerHistory(ed) {
     const typing = ['insertText', 'insertCompositionText', 'deleteContentBackward', 'deleteContentForward'].includes(type);
     const continued = typing && group === type && now - time < 1200 &&
       (e.isComposing || (prev.start === prev.end && prev.start === last.end));
+    // 같은 답변 안에서 끌어 옮기면 지우기와 넣기가 따로 온다. 한 번에 되돌려야 글이 빠진 채 남지 않는다.
+    const moved = type === 'insertFromDrop' && group === 'deleteByDrag';
     if (ed.value !== prev.text) {
-      if (!continued) undo.push(prev);
+      if (!continued && !moved) undo.push(prev);
       if (undo.length > 100) undo.shift();
       redo.length = 0;
     }
     last = snapshot();
-    group = typing ? type : null;
+    group = typing || type === 'deleteByDrag' ? type : null;
     time = now;
   });
 }

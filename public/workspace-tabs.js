@@ -6,12 +6,14 @@ const WorkspaceTabs = (() => {
   const split = state => !!state?.pair?.includes(state.active);
   const visible = state => split(state) ? state.pair : [state.active];
   const question = t => findProject(t.pid)?.questions.find(q => q.id === t.qid);
+  const openable = t => question(t) && !S.recoveryDrafts.has(t.pid);
+  // parked는 다른 화면에 있는 동안 기다리는 탭이다. 하나뿐이어도 쓰던 글로 돌아갈 수 있게 남긴다.
   let observer, parked, reopening;
 
   function resume() {
     const state = WorkspaceSession.load();
     if (!state) return;
-    if (state.items.length > 1) parked = state;
+    parked = state;
     const { pid, qid } = state.active;
     const address = `#/p/${encodeURIComponent(pid)}/${encodeURIComponent(qid)}`;
     // 앱 바로가기는 빈 주소로 시작한다. 특정 지원서나 화면을 열라는 주소가 있으면 우선한다.
@@ -24,7 +26,7 @@ const WorkspaceTabs = (() => {
     const ed = $('#ed');
     if (!ed || !S.current?.qid || S.recoveryDrafts.has(S.current.pid)) return;
     const active = { ...S.current, ed, root: ed.closest('.proj') };
-    return { active, items: [active], pair: [] };
+    return { active, items: [active], pair: [], share: 50 };
   }
 
   function persist() {
@@ -33,6 +35,12 @@ const WorkspaceTabs = (() => {
     if (!state) return;
     remember(state);
     WorkspaceSession.save(state);
+  }
+
+  // 다른 화면에서 탭을 누르면 떠날 때의 분할과 커서, 스크롤로 돌아간다.
+  function go(tab) {
+    reopening = tab;
+    location.hash = `#/p/${encodeURIComponent(tab.pid)}/${encodeURIComponent(tab.qid)}`;
   }
 
   function ready() {
@@ -64,7 +72,8 @@ const WorkspaceTabs = (() => {
   document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
   window.addEventListener('pagehide', persist);
 
-  function place(state, target, mode) {
+  // keep이면 옆에 열어도 쓰던 문항을 계속 선택해 둔다.
+  function place(state, target, mode, keep = false) {
     const { items, active, pair } = state;
     const existing = items.find(t => same(t, target));
     const tab = existing || target;
@@ -80,7 +89,13 @@ const WorkspaceTabs = (() => {
       if (split(state)) pair[pair.indexOf(active)] = tab;
     }
     if (!existing && mode !== 'here') items.push(tab);
-    if (mode !== 'background') state.active = tab;
+    if (mode !== 'background' && !keep) state.active = tab;
+  }
+
+  function prune(state) {
+    state.items = state.items.filter(openable);
+    if (state.pair?.some(t => !state.items.includes(t))) state.pair = [];
+    if (!state.items.includes(state.active)) state.active = state.items[0];
   }
 
   function remove(state, tab) {
@@ -119,19 +134,17 @@ const WorkspaceTabs = (() => {
     Object.assign(S.prefs, S.tabs.before);
     S.tabs.before = null;
     S.tabs = null;
+    drawBar();
   }
 
   function pause() {
     const state = currentLayout();
     if (!state) return;
     remember(state);
-    if (!S.tabs) {
-      WorkspaceSession.save(state, false);
-      return;
-    }
     parked = state;
     if (split(parked)) parked.collapsed = S.prefs.sideHidden;
     WorkspaceSession.save(parked, false);
+    if (!S.tabs) return;
     leave();
     detach(parked.items);
   }
@@ -142,15 +155,13 @@ const WorkspaceTabs = (() => {
       if (S.tabs) pause();
       return;
     }
-    if (parked) {
-      S.tabs = parked;
-      parked = null;
-    }
+    // 탭이 하나였다면 새로 연 문항이 그 자리를 잇는다.
+    if (parked?.items.length > 1) S.tabs = parked;
+    parked = null;
     const state = S.tabs;
     if (!state) return;
     remember();
-    state.items = state.items.filter(t => question(t) && !S.recoveryDrafts.has(t.pid));
-    if (state.pair?.some(t => !state.items.includes(t))) state.pair = [];
+    prune(state);
     const active = state.items.find(t => same(t, S.route));
     if (active) state.active = active;
     else if (state.items.length) place(state, { pid: p.id, qid: S.route.qid }, 'new');
@@ -159,7 +170,27 @@ const WorkspaceTabs = (() => {
     else applyLayout();
   }
 
-  function open({ pid, qid }, mode = 'here') {
+  // 옆에 열 때 쓰던 문항. 다른 화면에 있을 때만 있다.
+  const writing = () => parked && openable(parked.active) ? parked.active : null;
+
+  // 편집 화면이 아닌 곳에서는 쓰던 탭을 그대로 두고 더한다. background는 지금 화면에 머문다.
+  function openElsewhere({ pid, qid }, mode) {
+    const p = findProject(pid);
+    if (!p) return;
+    if (S.recoveryDrafts.has(pid)) return toast('먼저 이 지원서의 임시본을 확인해 주세요.');
+    const q = p.questions.find(item => item.id === (qid || S.prefs.lastQ[pid])) || p.questions[0];
+    if (!q) return toast('열 수 있는 문항이 없습니다.');
+    const target = { pid, qid: q.id };
+    if (parked) prune(parked);
+    if (!parked?.items.length) parked = { active: target, items: [], pair: [], share: 50 };
+    if (mode === 'beside') place(parked, target, beside(parked), true);
+    else place(parked, target, mode);
+    if (mode !== 'background') return go(parked.active);
+    WorkspaceSession.save(parked, false);
+    drawBar();
+  }
+
+  function open({ pid, qid }, mode = 'here', keep = false) {
     const p = findProject(pid), current = S.current;
     if (!p || !curQuestion() || S.recoveryDrafts.has(current.pid)) return;
     if (S.recoveryDrafts.has(pid)) return toast('먼저 이 지원서의 임시본을 확인해 주세요.');
@@ -177,11 +208,16 @@ const WorkspaceTabs = (() => {
       tabEditors.add(active.ed);
       S.tabs = { active, items: [active], pair: [], share: 50 };
     }
-    change(state => place(state, target, mode), mode !== 'background');
+    change(state => place(state, target, mode, keep), mode !== 'background');
   }
 
   function close(tab) {
     if (S.tabs?.items.includes(tab)) change(state => remove(state, tab), tab === S.tabs.active);
+    else if (!S.tabs && parked) {
+      remove(parked, tab);
+      WorkspaceSession.save(parked, false);
+      drawBar();
+    }
   }
 
   function change(edit, focus = true) {
@@ -196,7 +232,6 @@ const WorkspaceTabs = (() => {
       leave();
       applyLayout();
       if (!redraw) {
-        $('.doc-bar').remove();
         watchHeadH();
         persist();
         return;
@@ -316,11 +351,12 @@ const WorkspaceTabs = (() => {
     if (split(S.tabs)) {
       const workspace = document.createElement('div');
       workspace.className = 'tabbed';
-      workspace.innerHTML = '<div class="tab-desk"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div></div>';
+      workspace.innerHTML = '<div class="tab-desk"><div class="tab-seam"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div>' +
+        '<button class="tab-swap" title="좌우 자리 바꾸기 · 끌면 너비 조절" aria-label="좌우 자리 바꾸기">' + swapIcon + '</button></div></div>';
       workspace.append($('.rz[data-rz="side"]'), $('#side'));
       $('#main').replaceChildren(workspace);
       const desk = $('.tab-desk');
-      bindDivider($('.tab-divider'));
+      bindDivider($('.tab-seam'));
       for (const [i, t] of S.tabs.pair.entries()) {
         if (t !== active) {
           const template = document.createElement('template');
@@ -338,6 +374,7 @@ const WorkspaceTabs = (() => {
     scheduleMarks();
   }
 
+  // 두 칸에서는 이름, 문항 번호, 남은 날짜를 한 줄에 두고 나머지는 메뉴에 넣어 본문 자리를 넓힌다.
   function buildPane(tab) {
     const p = findProject(tab.pid);
     const pane = tab.pane = document.createElement('section');
@@ -358,7 +395,29 @@ const WorkspaceTabs = (() => {
     const strip = document.createElement('div');
     strip.className = 'tab-strip';
     strip.append(list);
-    pane.append(strip, tab.root);
+    const head = $('.proj-head', tab.root), more = document.createElement('details');
+    more.className = 'tool-more pane-more';
+    more.innerHTML = '<summary class="icon-btn" aria-label="지원서 메뉴" title="지원서 메뉴">' + toolIcon('more') + '</summary>';
+    more.append($('.ph-actions', head));
+    $('.ph-actions', more).prepend($('.chip-select', head));
+    $('.ph-title', head).after(strip);
+    more.onclick = e => { if (e.target.closest('.btn')) more.open = false; };
+    head.append(more);
+    bindPrompt($('.q-prompt', tab.root));
+    pane.append(tab.root);
+  }
+
+  // 긴 질문은 두 줄만 보이고 누르면 펼친다. 글을 선택하려고 끈 때는 그대로 둔다.
+  function bindPrompt(prompt) {
+    if (!prompt) return;
+    prompt.onpointerenter = () => {
+      const long = prompt.classList.contains('open') || prompt.scrollHeight > prompt.clientHeight + 1;
+      prompt.classList.toggle('long', long);
+      prompt.title = long ? '누르면 질문을 펼치거나 접어요' : '';
+    };
+    prompt.onclick = () => {
+      if (prompt.classList.contains('long') && getSelection().isCollapsed) prompt.classList.toggle('open');
+    };
   }
 
   function horizontalWheel(list) {
@@ -397,15 +456,23 @@ const WorkspaceTabs = (() => {
 
   const halves = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M10 3v14"/></svg>';
   const merge = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M4 10h4l-2-2m0 4 2-2m8 0h-4l2 2m0-4-2 2"/></svg>';
+  const swapIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h10l-2.5-2.5M13 10.5H3l2.5 2.5"/></svg>';
+  // 편집 화면에서는 탭이 둘 이상일 때, 다른 화면에서는 쓰던 문항이 있을 때 보인다.
   function drawBar() {
-    const { items, active, pair } = S.tabs;
+    const editing = !!S.tabs, state = S.tabs || (S.route.view !== 'project' && parked);
+    const items = state ? state.items.filter(openable) : [];
     let bar = $('.doc-bar');
+    if (!items.length) {
+      bar?.remove();
+      return;
+    }
+    const { active, pair } = state;
     if (!bar) {
       bar = document.createElement('nav');
       bar.className = 'doc-bar';
       bar.setAttribute('aria-label', '문항 탭');
       bar.innerHTML = '<div class="doc-list"></div><button class="doc-more" title="열린 탭 목록" aria-label="열린 탭 목록" hidden>⌄</button><button class="doc-add" title="새 탭으로 열기" aria-label="새 탭으로 열기">+</button>';
-      $('#main').prepend(bar);
+      $('#main').before(bar);
       horizontalWheel($('.doc-list', bar));
       $('.doc-more', bar).onclick = () => picker(true);
       $('.doc-add', bar).onclick = () => picker(false);
@@ -414,19 +481,19 @@ const WorkspaceTabs = (() => {
     const projects = [...new Set(items.map(t => findProject(t.pid)))];
     const buttons = items.map(t => {
       const p = findProject(t.pid), detail = suffix(p, projects), title = describe(t, detail);
-      const current = t === active, paired = pair.includes(t);
+      const current = editing && t === active, paired = editing && pair.includes(t);
       const group = document.createElement('div');
       group.className = 'doc-tab' + (current ? ' active' : '') + (paired ? ' paired' : '');
       const name = document.createElement('button');
       name.className = 'doc-name';
-      name.draggable = true;
+      name.draggable = editing;
       name.dataset.pid = t.pid;
       name.dataset.qid = t.qid;
       name.setAttribute('aria-pressed', String(current));
       name.setAttribute('aria-label', title);
       name.title = title;
       name.innerHTML = '<span>' + esc(p.name) + '</span><b>' + detail + ' ' + (p.questions.indexOf(question(t)) + 1) + '번</b>';
-      name.onclick = e => open(t, e.shiftKey && !current ? beside() : 'new');
+      name.onclick = e => editing ? open(t, e.shiftKey && !current ? beside() : 'new') : go(t);
       name.onauxclick = e => { if (e.button === 1) close(t); };
       group.append(name);
       function action(cls, icon, label, run) {
@@ -442,8 +509,8 @@ const WorkspaceTabs = (() => {
         if (split(state)) state.active = t;
         state.pair = [];
       }));
-      else if (!current) action('doc-split', halves, '옆에 열기', () => open(t, beside()));
-      action('doc-close', '×', '탭 닫기', () => close(t));
+      else if (editing && !current) action('doc-split', halves, '옆에 열기', () => open(t, beside()));
+      action('doc-close', '×', current ? '탭 닫기 (Ctrl+W)' : '탭 닫기', () => close(t));
       return group;
     });
     list.replaceChildren(...buttons);
@@ -453,7 +520,7 @@ const WorkspaceTabs = (() => {
     observer.observe(list);
     reveal(list);
     for (const numbers of $$('.tab-strip .qlist')) observer.observe(numbers);
-    if (!split(S.tabs)) watchHeadH();
+    if (editing && !split(state)) watchHeadH();
   }
 
   function year(p) {
@@ -465,8 +532,9 @@ const WorkspaceTabs = (() => {
   }
 
   function picker(onlyOpen) {
-    const opened = S.tabs?.items || [S.current];
-    const projects = [curProject(), ...S.projects.filter(p => p !== curProject())];
+    const editing = !!curQuestion();
+    const opened = S.tabs?.items || (editing ? [S.current] : parked.items.filter(openable));
+    const projects = [...new Set([curProject(), ...S.projects])].filter(Boolean);
     const choices = onlyOpen ? opened : projects.flatMap(p => p.questions.map(q => ({ pid: p.id, qid: q.id })));
     const details = new Map(projects.map(p => [p, suffix(p, projects)]));
     const rows = choices.map(t => {
@@ -483,13 +551,14 @@ const WorkspaceTabs = (() => {
       const words = filter.value.toLowerCase().trim().split(/\s+/);
       const matches = rows.filter(row => matchesQuestion(words, row.text, row.num));
       list.innerHTML = matches.map(({ t, p, q, num }) => {
-        const mark = same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
+        const mark = editing && same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
         return '<button type="button"><span>' + esc(p.name) + ' ' + details.get(p) + '</span><strong>' + num + '번 ' + esc(q.title || '제목 없음') + '</strong><small>' + mark + '</small></button>';
       }).join('') || '<p class="muted">일치하는 문항이 없습니다.</p>';
       list.scrollTop = 0;
       for (const [i, btn] of $$('button', list).entries()) btn.onclick = e => {
         closeModal();
-        open(matches[i].t, e.shiftKey ? beside() : 'new');
+        if (editing) open(matches[i].t, e.shiftKey ? beside() : 'new');
+        else openElsewhere(matches[i].t, e.shiftKey ? 'beside' : 'new');
       };
     }
     filter.oninput = fill;
@@ -508,23 +577,57 @@ const WorkspaceTabs = (() => {
     scheduleMarks();
   }
 
-  function bindDivider(bar) {
-    bar.onpointerdown = e => {
+  // 두 칸은 저마다 쓰던 너비를 그대로 가지고 자리만 바꾼다. 입력칸을 새로 만들지 않아 되돌리기 기록도 남는다.
+  function swap() {
+    const { pair, active, share } = S.tabs;
+    const focused = document.activeElement === active.ed;
+    const before = pair.map(t => t.pane.getBoundingClientRect().left);
+    remember();
+    $('.tab-desk').prepend(pair[1].pane);
+    $('.tab-desk').append(pair[0].pane);
+    pair.reverse();
+    setShare(100 - share);
+    for (const t of pair) restore(t, focused && t === active);
+    persist();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const [i, t] of [...pair].reverse().entries()) {
+      const moved = before[i] - t.pane.getBoundingClientRect().left;
+      t.pane.animate({ transform: [`translateX(${moved}px)`, 'none'] }, { duration: 240, easing: 'cubic-bezier(.25,.8,.3,1)' });
+    }
+  }
+
+  // 갤럭시 분할 화면처럼 가운데 손잡이 하나로 끌면 너비를 조절하고 누르면 자리를 바꾼다.
+  function bindDivider(seam) {
+    const bar = $('.tab-divider', seam), button = $('.tab-swap', seam);
+    let from = {};
+    seam.onpointerdown = e => {
       if (e.button !== 0) return;
       e.preventDefault();
-      bar.setPointerCapture(e.pointerId);
-      bar.classList.add('active');
+      seam.setPointerCapture(e.pointerId);
+      from = { x: e.clientX, button: button.contains(e.target), dragged: false };
     };
-    bar.onpointermove = e => {
-      if (!bar.hasPointerCapture(e.pointerId)) return;
-      const rect = bar.parentElement.getBoundingClientRect();
+    seam.onpointermove = e => {
+      if (!seam.hasPointerCapture(e.pointerId)) return;
+      if (!from.dragged && Math.abs(e.clientX - from.x) < 4) return;
+      from.dragged = true;
+      bar.classList.add('active');
+      const rect = $('.tab-desk').getBoundingClientRect();
       setShare(100 * (e.clientX - rect.left) / rect.width);
     };
-    bar.onlostpointercapture = () => {
+    seam.onpointerup = () => {
+      if (from.button && !from.dragged) swap();
+    };
+    seam.onlostpointercapture = () => {
       bar.classList.remove('active');
       persist();
     };
-    bar.ondblclick = () => { setShare(50); persist(); };
+    // 마우스는 위에서 끌기와 구분해 처리한다. 키보드로 누른 때만 여기서 바꾼다.
+    button.onclick = e => { if (!e.detail) swap(); };
+    seam.ondblclick = () => {
+      if (from.button) return;
+      setShare(50);
+      persist();
+    };
     bar.onkeydown = e => {
       if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
       e.preventDefault();
@@ -593,23 +696,47 @@ const WorkspaceTabs = (() => {
   });
   document.addEventListener('dragleave', e => { if (drag && !e.relatedTarget) clearDrop(); });
   document.addEventListener('dragend', endDrag);
-  function beside() {
-    return split(S.tabs) && S.tabs.pair[1] === S.tabs.active ? 0 : 1;
+  function beside(state = S.tabs) {
+    return split(state) && state.pair[1] === state.active ? 0 : 1;
   }
 
+  // 앱 창에서는 Ctrl+W도 여기로 먼저 온다. 탭을 닫는 키를 계속 누르고 있어도 창까지 닫히지 않게 한다.
+  let closing = false;
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'KeyW' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (!e.repeat) closing = !!S.tabs;
+    if (!closing) return;
+    e.preventDefault();
+    if (!e.repeat && !$('#modal-root').children.length) close(S.tabs.active);
+  }, true);
+
   document.addEventListener('mousedown', e => {
-    if (!curQuestion() || !e.target.closest(source)) return;
+    if (!e.target.closest(curQuestion() ? source : elsewhere)) return;
     if (e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey) e.preventDefault();
   }, true);
 
+  // 홈, 답변 검색, 소재의 ‘사용한 곳’처럼 편집 화면 밖에서 문항으로 가는 링크
+  const elsewhere = 'a[href^="#/p/"], .doc-name';
+
   function followLink(e) {
-    const el = e.target.closest(source);
-    if (!el || el.matches('.doc-name') || !curQuestion() || e.altKey) return;
+    const editing = !!curQuestion(), el = e.target.closest(editing ? source : elsewhere);
+    if (!el || el.matches('.doc-name') || e.altKey) return;
     if (e.type === 'auxclick' && e.button !== 1) return;
-    const { pid, qid } = el.dataset;
-    if (e.ctrlKey || e.metaKey || e.button === 1 || e.shiftKey) {
+    const newTab = e.ctrlKey || e.metaKey || e.button === 1;
+    if (!editing) {
+      if (!(newTab || e.shiftKey) || e.target.closest('button')) return;
       e.preventDefault();
-      open(el.dataset, e.shiftKey ? beside() : 'background');
+      const [pid, qid] = el.hash.split('/').slice(2).map(decodeURIComponent);
+      openElsewhere({ pid, qid }, e.shiftKey ? 'beside' : 'background');
+      return;
+    }
+    const { pid, qid } = el.dataset;
+    // ‘참고’에서 찾은 답변은 쓰던 글 옆에 두고, 쓰던 글을 계속 고른 채로 둔다.
+    const found = el.matches('.sim-foot a');
+    if (newTab || e.shiftKey || found) {
+      e.preventDefault();
+      if (newTab) open(el.dataset, 'background');
+      else open(el.dataset, beside(), found);
     } else if (S.tabs && !S.recoveryDrafts.has(pid) && findProject(pid)?.questions.length) {
       e.preventDefault();
       const selected = S.tabs.active.pid === pid ? S.tabs.active : S.tabs.items.find(t => t.pid === pid);
@@ -621,5 +748,6 @@ const WorkspaceTabs = (() => {
   document.addEventListener('click', e => {
     if (e.target.closest('.first-doc-add')) picker(false);
   });
-  return { resume, ready, mount, pause, reconcile, open, close, pick, place, remove, visible, split, matchesQuestion };
+  ACTIONS['open-beside'] = el => openElsewhere(el.dataset, 'beside');
+  return { resume, ready, mount, pause, reconcile, drawBar, writing, open, close, pick, place, remove, visible, split, matchesQuestion };
 })();

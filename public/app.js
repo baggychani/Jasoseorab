@@ -498,7 +498,7 @@ function projectHtml(p, q, withSide = true) {
     <header class="proj-head">
       <div class="ph-title">
         <div class="eyebrow">${esc(p.role) || '지원 직종 미입력'}</div>
-        <h1>${esc(p.name)}</h1>
+        <h1 title="${esc(p.name)}">${esc(p.name)}</h1>
       </div>
       <div class="ph-meta" ${draft ? 'inert' : ''}>
         ${dd ? `<span class="dd big ${dd.cls}">${dd.label}</span>` : ''}

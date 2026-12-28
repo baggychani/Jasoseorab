@@ -249,11 +249,6 @@ function rzMax(k) {
 }
 
 function rzSet(k, raw) {
-  if (S.tabs && k === 'ql') {
-    const pane = rzDrag?.h.closest('.tab-pane') || document.activeElement.closest('.tab-pane');
-    if (pane) pane.style.setProperty('--pane-list', Math.max(92, Math.round(raw)) + 'px');
-    return;
-  }
   const P = PANELS[k];
   if (P.hide) {
     const collapse = raw < P.collapseAt;
@@ -272,7 +267,7 @@ document.addEventListener('pointerdown', (e) => {
   if (!h || e.button !== 0) return;
   e.preventDefault();
   const k = h.dataset.rz;
-  const w0 = S.tabs && k === 'ql' ? h.previousElementSibling.offsetWidth : layoutWidths()[k];
+  const w0 = layoutWidths()[k];
   rzDrag = { k, h, id: e.pointerId, x: e.clientX, w0, dir: k === 'side' ? -1 : 1 };
   if (k === 'side' && S.fileView) S.fileView.wide = false; // 직접 끄는 너비를 따름
   h.setPointerCapture(e.pointerId);
@@ -299,7 +294,6 @@ document.addEventListener('pointercancel', rzEnd);
 document.addEventListener('dblclick', (e) => {
   const h = e.target.closest('.rz');
   if (!h) return;
-  if (S.tabs && h.dataset.rz === 'ql') return h.closest('.tab-pane').style.removeProperty('--pane-list');
   delete S.prefs.layout[h.dataset.rz];
   savePrefs();
   applyLayout();
@@ -312,13 +306,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
     const step = (e.shiftKey ? 64 : 16) * (e.key === 'ArrowRight' ? 1 : -1) * (k === 'side' ? -1 : 1);
-    if (S.tabs && k === 'ql') return rzSet(k, h.previousElementSibling.offsetWidth + step);
     S.prefs.layout[k] = layoutWidths()[k];
     rzSet(k, S.prefs.layout[k] + step);
     savePrefs();
   } else if (e.key === 'Home') {
     e.preventDefault();
-    if (S.tabs && k === 'ql') return h.closest('.tab-pane').style.removeProperty('--pane-list');
     delete S.prefs.layout[k];
     savePrefs();
     applyLayout();
@@ -500,7 +492,6 @@ function projectHtml(p, q, withSide = true) {
   const dd = p.status === 'writing' ? dday(p.deadline) : null;
   const submitted = isSubmitted(p);
   const draft = S.recoveryDrafts.has(p.id);
-  const qi = q ? p.questions.indexOf(q) : -1;
 
   return `
   <div class="proj" data-pid="${p.id}" data-qid="${q?.id || ''}">
@@ -534,19 +525,17 @@ function projectHtml(p, q, withSide = true) {
       ${q ? `
       <section class="editor">
         <div class="q-head">
-          <div class="q-top">
-            <span class="q-badge">${qi + 1}번 문항</span>
-            <span class="q-limit">${esc(limitText(q.limit))}</span>
-            ${submitted ? '' : '<button class="link-btn" data-act="question-settings">문항 설정</button>'}
-          </div>
           <h2 class="q-title">${esc(q.title || '제목 없음')}</h2>
           ${q.prompt ? `<p class="q-prompt">${esc(q.prompt)}</p>` : ''}
         </div>
         <div class="meter">
           <div class="meter-row">
-            <div class="meter-main"><strong class="m-val">0</strong><span class="m-max"></span></div>
+            <div class="meter-main" title="${esc(limitText(q.limit))}"><strong class="m-val">0</strong><span class="m-max"></span></div>
             <div class="paste-compare" hidden></div>
-            <span class="m-state"></span>
+            <div class="meter-actions">
+              <span class="m-state"></span>
+              ${submitted ? '' : '<button class="link-btn" data-act="question-settings">문항 설정</button>'}
+            </div>
           </div>
           <div class="meter-bar"><i class="m-fill"></i><b class="m-min" title="최소 분량"></b></div>
           <div class="meter-sub"></div>
@@ -621,6 +610,7 @@ function qItemHtml(p, q, i, selected = S.current?.qid) {
 }
 
 function updateQItem(p, q) {
+  if (S.tabs) return; // 두 칸에서는 문항 번호만 표시하므로 입력 중 다시 그릴 정보가 없다.
   const i = p.questions.indexOf(q);
   for (const el of $$('.qitem')) {
     if (el.dataset.pid !== p.id || el.dataset.qid !== q.id) continue;
@@ -646,13 +636,20 @@ function updateCounter(q = curQuestion(), root = $('#ed')?.closest('.proj')) {
   $('.m-max', root).textContent = max ? ` / ${fmt(max)} ${UNIT_LABEL[L.unit]}` : ` ${UNIT_LABEL[L.unit]}`;
   const stateEl = $('.m-state', root);
   stateEl.className = `m-state st-${st}`;
-  const perChar = L.unit === 'bytes' ? (L.enc === 'euckr' ? 2 : 3) : 1;
   stateEl.textContent = {
     empty: min ? `최소 ${fmt(min)}${UNIT_LABEL[L.unit]}` : '',
     over: `${fmt(v - max)}${UNIT_LABEL[L.unit]} 초과`,
     under: `최소까지 ${fmt(min - v)}${UNIT_LABEL[L.unit]}`,
-    ok: max ? `${fmt(max - v)}${UNIT_LABEL[L.unit]} 남음${L.unit === 'bytes' ? ` · 한글 약 ${fmt(Math.floor((max - v) / perChar))}자` : ''}` : '',
+    ok: max ? `${fmt(max - v)}${UNIT_LABEL[L.unit]} 남음` : '',
   }[st];
+  if (st === 'ok' && max && L.unit === 'bytes') {
+    const perChar = L.enc === 'euckr' ? 2 : 3;
+    const estimate = document.createElement('span');
+    estimate.className = 'byte-estimate';
+    estimate.textContent = ` · 한글 약 ${fmt(Math.floor((max - v) / perChar))}자`;
+    stateEl.append(estimate);
+  }
+  stateEl.title = stateEl.textContent;
   const fill = $('.m-fill', root);
   fill.style.width = (max ? Math.min(100, (v / max) * 100) : 0) + '%';
   fill.className = `m-fill st-${st}`;

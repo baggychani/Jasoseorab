@@ -344,7 +344,6 @@ const ProjectForms = (() => {
       closeModal({ saved: true });
       if (S.tabs) {
         WorkspaceTabs.close(S.tabs.active);
-        if (S.tabs) renderProject();
         return;
       }
       S.current = { pid: p.id, qid: null };

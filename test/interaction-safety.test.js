@@ -438,7 +438,9 @@ test('각 문항 탭은 일반 편집 화면을 유지하고 오른쪽 도구만
     }
     assert.ok(tab.includes(q.prompt));
     assert.ok(tab.includes(`class="qitem active" href="#/p/A/${q.id}"`));
-    assert.doesNotMatch(tab, /readonly|읽기 전용|id="side"/);
+    assert.doesNotMatch(tab, /readonly|읽기 전용|id="side"|q-badge|q-top|q-limit/);
+    const writing = ctx.projectHtml({ ...p, status: 'writing' }, q);
+    assert.match(writing, /class="meter-actions">\s*<span class="m-state"><\/span>\s*<button [^>]*data-act="question-settings"/);
   }
 });
 
@@ -454,23 +456,23 @@ test('지원서 끌기는 다른 지원서의 같은 번호, 같은 지원서의
   assert.equal(pick({ id: 'B', questions: [] }, current, 1, [current]), undefined);
 });
 
-test('탭은 지원서와 문항을 함께 구분하고 드롭한 방향에 열며 이미 열린 본문은 복제하지 않는다', () => {
+test('새 문항은 지정한 쪽만 교체하며 화면 밖의 세 번째 탭을 남기지 않는다', () => {
   const { run } = page();
   const { place } = run(script('workspace-tabs') + '\nWorkspaceTabs');
   const a = { pid: 'A', qid: 'q1' }, b = { pid: 'A', qid: 'q2' }, c = { pid: 'B', qid: 'q1' };
-  const groups = [{ items: [a], selected: a }];
-  const visible = () => groups.map(g => g.selected);
-  assert.equal(place(groups, a, b, 0), b);
-  assert.deepEqual(visible(), [b, a]);
-  place(groups, b, c, 1);
-  assert.deepEqual(visible(), [b, c]);
-  assert.equal(place(groups, c, { ...a }), a);
-  assert.deepEqual(visible(), [b, a]);
-  place(groups, a, { ...a }, 0);
-  assert.deepEqual(visible(), [a, c]);
-  place(groups, c, c, 0);
-  assert.deepEqual(visible(), [c, a]);
-  assert.deepEqual(groups.flatMap(g => g.items), [c, b, a]);
+  const items = [a];
+  assert.equal(place(items, a, b, 0), b);
+  assert.deepEqual(items, [b, a]);
+  place(items, b, c, 1);
+  assert.deepEqual(items, [b, c]);
+  place(items, b, a);
+  assert.deepEqual(items, [a, c]);
+  assert.equal(place(items, c, { ...a }), a);
+  assert.deepEqual(items, [a, c]);
+  place(items, c, c, 0);
+  assert.deepEqual(items, [c, a]);
+  place(items, a, b, 0);
+  assert.deepEqual(items, [b, a]);
 });
 
 test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {
@@ -480,10 +482,10 @@ test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널
   S.projects = [p];
   const active = { pid: 'A', qid: '1' }, other = { pid: 'A', qid: '2' };
   S.route = { view: 'project', ...active };
-  S.tabs = { active, groups: [active, other].map(t => ({ selected: t, items: [t] })), before: { sideHidden: false } };
+  S.tabs = { active, items: [active, other], before: { sideHidden: false } };
   S.prefs.sideHidden = true;
   reconcile(p);
-  assert.equal(S.tabs.groups.length, 2);
+  assert.equal(S.tabs.items.length, 2);
   p.questions.pop();
   reconcile(p);
   assert.equal(S.tabs, null);

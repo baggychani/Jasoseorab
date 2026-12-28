@@ -415,7 +415,7 @@ function showPicked() {
 
 function render() {
   const v = S.route.view;
-  if (S.tabs && v !== 'project') WorkspaceTabs.pause();
+  if (v !== 'project' && (S.tabs || S.current?.qid)) WorkspaceTabs.pause();
   if (v !== 'project') S.current = null;
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
@@ -471,6 +471,7 @@ function renderProject() {
     }
     applyEditorPrefs();
     renderSide();
+    WorkspaceTabs.ready();
   }
   setSaveState(S.saveState);
 }
@@ -1060,6 +1061,7 @@ async function init() {
     $('#main').innerHTML = `<div class="page"><h1>서버에 연결할 수 없습니다</h1><p>터미널에서 <code>node server.js</code>(또는 start.bat)를 실행한 뒤 새로고침하세요.</p><p class="muted small">${esc(e.message)}</p></div>`;
     return;
   }
+  if (typeof WorkspaceTabs !== 'undefined') WorkspaceTabs.resume();
   await route();
   LibraryDrafts.resume().then(MaterialFiles.tidy).catch(() => {}); // 저장에 실패하면 스스로 다시 시도한다
   restoreUpdateForm();

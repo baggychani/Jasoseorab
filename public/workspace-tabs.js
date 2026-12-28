@@ -6,7 +6,63 @@ const WorkspaceTabs = (() => {
   const split = state => !!state?.pair?.includes(state.active);
   const visible = state => split(state) ? state.pair : [state.active];
   const question = t => findProject(t.pid)?.questions.find(q => q.id === t.qid);
-  let observer, parked;
+  let observer, parked, reopening;
+
+  function resume() {
+    const state = WorkspaceSession.load();
+    if (!state) return;
+    if (state.items.length > 1) parked = state;
+    const { pid, qid } = state.active;
+    const address = `#/p/${encodeURIComponent(pid)}/${encodeURIComponent(qid)}`;
+    // 앱 바로가기는 빈 주소로 시작한다. 특정 지원서나 화면을 열라는 주소가 있으면 우선한다.
+    if (!location.hash && state.inEditor) history.replaceState(null, '', address);
+    if (location.hash === address) reopening = state.active;
+  }
+
+  function currentLayout() {
+    if (S.tabs) return S.tabs;
+    const ed = $('#ed');
+    if (!ed || !S.current?.qid || S.recoveryDrafts.has(S.current.pid)) return;
+    const active = { ...S.current, ed, root: ed.closest('.proj') };
+    return { active, items: [active], pair: [] };
+  }
+
+  function persist() {
+    if (S.route.view !== 'project') return;
+    const state = currentLayout();
+    if (!state) return;
+    remember(state);
+    WorkspaceSession.save(state);
+  }
+
+  function ready() {
+    const tab = reopening;
+    reopening = null;
+    if (tab && same(tab, S.current)) {
+      if (!S.tabs) {
+        tab.ed = $('#ed');
+        tab.root = tab.ed.closest('.proj');
+      }
+      restore(tab, true);
+      // 라우터가 새 화면을 맨 위로 옮긴 다음 좁은 창의 스크롤도 되돌린다.
+      const main = $('#main'), top = tab.pos?.main;
+      if (top && !split(S.tabs)) requestAnimationFrame(() => {
+        if (tab.ed === $('#ed')) main.scrollTop = top;
+      });
+    }
+    persist();
+  }
+
+  // 종료 알림을 받지 못하는 경우를 위해 배치는 즉시, 본문 위치는 입력이 잠잠해지면 저장한다.
+  const savePosition = debounce(persist, 350);
+  document.addEventListener('selectionchange', () => {
+    if (document.activeElement?.id === 'ed') savePosition();
+  });
+  document.addEventListener('scroll', e => {
+    if (e.target.matches?.('.answer-wrap textarea, .proj, .qlist, #main')) savePosition();
+  }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+  window.addEventListener('pagehide', persist);
 
   function place(state, target, mode) {
     const { items, active, pair } = state;
@@ -66,9 +122,16 @@ const WorkspaceTabs = (() => {
   }
 
   function pause() {
-    remember();
-    parked = S.tabs;
+    const state = currentLayout();
+    if (!state) return;
+    remember(state);
+    if (!S.tabs) {
+      WorkspaceSession.save(state, false);
+      return;
+    }
+    parked = state;
     if (split(parked)) parked.collapsed = S.prefs.sideHidden;
+    WorkspaceSession.save(parked, false);
     leave();
     detach(parked.items);
   }
@@ -135,6 +198,7 @@ const WorkspaceTabs = (() => {
       if (!redraw) {
         $('.doc-bar').remove();
         watchHeadH();
+        persist();
         return;
       }
       renderProject();
@@ -151,6 +215,7 @@ const WorkspaceTabs = (() => {
       drawBar();
     }
     for (const link of $$('.navproj')) link.classList.toggle('active', link.dataset.pid === S.current.pid);
+    persist();
   }
 
   function changeCurrent(tab) {
@@ -170,8 +235,8 @@ const WorkspaceTabs = (() => {
     ProjectFiles.enter(curProject());
   }
 
-  function remember() {
-    for (const tab of S.tabs.items) {
+  function remember(state = S.tabs) {
+    for (const tab of visible(state)) {
       const ed = tab.ed;
       if (!ed?.isConnected) continue;
       tab.model ??= question(tab);
@@ -202,7 +267,7 @@ const WorkspaceTabs = (() => {
     } else {
       initEditor(root, q);
       tab.ed = $('.answer-wrap textarea', root);
-      tab.pos = null;
+      if (tab.model) tab.pos = null;
       tab.model = q;
     }
     tab.root = root;
@@ -439,6 +504,7 @@ const WorkspaceTabs = (() => {
     const share = S.tabs.share = Math.max(30, Math.min(70, Math.round(value)));
     $('.tab-desk').style.setProperty('--left-share', share + '%');
     $('.tab-divider').setAttribute('aria-valuenow', share);
+    savePosition();
     scheduleMarks();
   }
 
@@ -454,13 +520,17 @@ const WorkspaceTabs = (() => {
       const rect = bar.parentElement.getBoundingClientRect();
       setShare(100 * (e.clientX - rect.left) / rect.width);
     };
-    bar.onlostpointercapture = () => bar.classList.remove('active');
-    bar.ondblclick = () => setShare(50);
+    bar.onlostpointercapture = () => {
+      bar.classList.remove('active');
+      persist();
+    };
+    bar.ondblclick = () => { setShare(50); persist(); };
     bar.onkeydown = e => {
       if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
       e.preventDefault();
       const step = (e.shiftKey ? 5 : 1) * (e.key === 'ArrowLeft' ? -1 : 1);
       setShare(e.key === 'Home' ? 50 : S.tabs.share + step);
+      persist();
     };
   }
 
@@ -472,6 +542,7 @@ const WorkspaceTabs = (() => {
     if (tab) {
       select(tab, S.tabs.active, false);
       drawBar();
+      persist();
     }
   }
   // 포커스를 받지 않는 버튼도 원래 속한 문항에 작용해야 한다.
@@ -550,5 +621,5 @@ const WorkspaceTabs = (() => {
   document.addEventListener('click', e => {
     if (e.target.closest('.first-doc-add')) picker(false);
   });
-  return { mount, pause, reconcile, open, close, pick, place, remove, visible, split, matchesQuestion };
+  return { resume, ready, mount, pause, reconcile, open, close, pick, place, remove, visible, split, matchesQuestion };
 })();

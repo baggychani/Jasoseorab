@@ -700,6 +700,11 @@ const WorkspaceTabs = (() => {
     return split(state) && state.pair[1] === state.active ? 0 : 1;
   }
 
+  function openProject(pid, mode) {
+    if (!curQuestion()) return openElsewhere({ pid }, mode);
+    open({ pid }, mode === 'beside' ? beside() : mode);
+  }
+
   // 앱 창에서는 Ctrl+W도 여기로 먼저 온다. 탭을 닫는 키를 계속 누르고 있어도 창까지 닫히지 않게 한다.
   let closing = false;
   document.addEventListener('keydown', e => {
@@ -749,5 +754,5 @@ const WorkspaceTabs = (() => {
     if (e.target.closest('.first-doc-add')) picker(false);
   });
   ACTIONS['open-beside'] = el => openElsewhere(el.dataset, 'beside');
-  return { resume, ready, mount, pause, reconcile, drawBar, writing, open, close, pick, place, remove, visible, split, matchesQuestion };
+  return { resume, ready, mount, pause, reconcile, drawBar, writing, open, openProject, close, pick, place, remove, visible, split, matchesQuestion };
 })();

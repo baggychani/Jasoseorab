@@ -1,7 +1,7 @@
 'use strict';
 
 // 홈과 왼쪽 내비게이션이 같은 지원서 순서와 상태 표시를 사용한다.
-const { renderHome, renderNav, HomeUndo } = (() => {
+const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
   // 고정한 지원서가 맨 위, 그다음 작성 중(마감 순) → 끝난 것(최근 순)
   function sortProjects(list) {
     const active = (p) => p.status === 'writing' || p.status === 'hold';
@@ -23,18 +23,25 @@ const { renderHome, renderNav, HomeUndo } = (() => {
     { view: 'specs', label: '자격·스펙', short: '스펙', count: true },
     { view: 'materials', label: '소재 창고', short: '소재', count: true },
     { view: 'search', label: '답변 검색', short: '검색' },
+    { view: 'archive', label: '보관함' },
     { view: 'trash', label: '휴지통' },
   ];
 
   // 화면 배율마다 그 크기에 맞춰 그린 그림을 골라 써야 작은 메뉴에서도 선이 또렷하다.
-  const navIcon = view => `<img class="nav-icon" src="/nav-${view}-24.png"
+  const archiveIcon = `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" stroke="#243e83" stroke-width="1.35" stroke-linejoin="round">
+    <rect x="4" y="7" width="16" height="13" rx="2" fill="#ffd779"/>
+    <rect x="2.5" y="4" width="19" height="5" rx="1.5" fill="#ffedb4"/>
+    <rect x="9" y="12" width="6" height="2.6" rx=".7" fill="#fffefa"/>
+  </svg>`;
+  const navIcon = view => view === 'archive' ? archiveIcon : `<img class="nav-icon" src="/nav-${view}-24.png"
     srcset="${[[36, 1.5], [48, 2], [72, 3]].map(([px, x]) => `/nav-${view}-${px}.png ${x}x`).join(', ')}" alt="" draggable="false">`;
 
   function navLinks(compact) {
     return navItems.map(({ view, label, short, count }) => {
       const href = view === 'home' ? '#/' : '#/' + view;
       const active = S.route.view === view ? 'active' : '';
-      const amount = count && !compact ? `<span class="count">${liveItems(view).length}</span>` : '';
+      const n = view === 'archive' ? S.projects.filter(p => p.archivedAt).length : count ? liveItems(view).length : null;
+      const amount = n !== null && !compact ? `<span class="count">${n}</span>` : '';
       return `<a href="${href}" class="${compact ? 'rail-tab ' : ''}${active}" title="${label}">${navIcon(view)}<span>${compact && short ? short : label}</span>${amount}</a>`;
     }).join('');
   }
@@ -56,7 +63,7 @@ const { renderHome, renderNav, HomeUndo } = (() => {
       </div>`;
       return;
     }
-    const ps = sortProjects(S.projects);
+    const ps = sortProjects(S.projects.filter(p => !p.archivedAt));
     $('#nav').innerHTML = `
       <div class="brand-row">
         <a class="brand" href="#/">${LOGO}<span class="bn">자소서랍</span></a>
@@ -67,13 +74,13 @@ const { renderHome, renderNav, HomeUndo } = (() => {
       <div class="nav-projects">
         ${ps.map((p) => {
           const dd = p.status === 'writing' ? dday(p.deadline) : null;
-          return `<div class="nav-project-row"><a href="#/p/${p.id}" draggable="true" data-pid="${p.id}" ${S.current?.qid ? 'title="Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할"' : ''} class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
+          return `<div class="nav-project-row"><a href="#/p/${p.id}" draggable="true" data-pid="${p.id}" aria-haspopup="menu" title="${esc(p.name)} · 우클릭으로 지원서 메뉴${S.current?.qid ? ' · Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할' : ''}" class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
             <span class="np-name">${p.pinned ? PIN_SVG : ''}${esc(p.name)}</span>
             ${dd ? `<span class="dd ${dd.cls}">${dd.label}</span>` : statusPill(p.status, 'np-st')}
           </a>
             ${pinBtn(p)}
           </div>`;
-        }).join('') || '<p class="nav-empty">아직 지원서가 없습니다.</p>'}
+        }).join('') || (S.projects.length ? '<a class="nav-empty" href="#/archive">보관한 지원서 보기 →</a>' : '<p class="nav-empty">아직 지원서가 없습니다.</p>')}
       </div>
       <div class="nav-foot">
         ${syncCardHTML()}
@@ -196,8 +203,9 @@ const { renderHome, renderNav, HomeUndo } = (() => {
     if (undo && findProject(undo.pid)) HomeUndo.clear(); // 다른 창에서 이미 복구했다.
     // 고정 순서 등 목록만 다시 그릴 때는 콩이의 현재 장면을 유지한다.
     const currentKongi = $('.home-kongi');
-    const ps = sortProjects(S.projects);
-    const recent = S.projects
+    const active = S.projects.filter(p => !p.archivedAt);
+    const ps = sortProjects(active);
+    const recent = active
       .flatMap((p) => p.questions.map((q, i) => ({ p, q, i })))
       .filter((x) => x.q.updatedAt && x.q.content) // updatedAt은 본문을 실제로 고쳤을 때만 바뀜 (열어 보기만 하면 그대로)
       .sort((a, b) => b.q.updatedAt - a.q.updatedAt)
@@ -247,7 +255,12 @@ const { renderHome, renderNav, HomeUndo } = (() => {
           ${typeof specExpiringHTML === 'function' ? specExpiringHTML() : ''}
           </div>
         </aside>
-      </div>` : `
+      </div>` : S.projects.length ? `
+      <section class="hero-empty">
+        ${archiveIcon}
+        <h2 class="es-h">모든 지원서를 보관했어요</h2>
+        <a class="btn" href="#/archive">보관함에서 보기 · ${S.projects.length}개</a>
+      </section>` : `
       <section class="hero-empty">
         ${emptyArt('home')}
         <h2 class="es-h">첫 지원서를 만들어 보세요</h2>
@@ -275,11 +288,11 @@ const { renderHome, renderNav, HomeUndo } = (() => {
 
   function projectCard(p) {
     const dd = p.status === 'writing' ? dday(p.deadline) : null;
-    return `<a class="pcard ${p.pinned ? 'pinned' : ''}" href="#/p/${p.id}">
+    return `<a class="pcard ${p.pinned ? 'pinned' : ''}" data-pid="${p.id}" href="#/p/${p.id}">
       <div class="pc-top">
         ${statusPill(p.status)}
         ${dd ? `<span class="dd ${dd.cls}">${dd.label}</span>` : ''}
-        ${pinBtn(p)}
+        <span class="pc-controls">${pinBtn(p)}${menuButton(p)}</span>
       </div>
       <div class="pc-name" title="${esc(p.name)}">${esc(p.name)}</div>
       <div class="pc-role" title="${esc(p.role)}">${esc(p.role) || '&nbsp;'}</div>
@@ -291,7 +304,144 @@ const { renderHome, renderNav, HomeUndo } = (() => {
   }
 
 
+  function renderArchive() {
+    const projects = S.projects.filter(p => p.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
+    $('#main').innerHTML = `
+      <div class="page archive">
+        <header class="page-head">
+          <div><h1>보관함 <span class="count">${projects.length}</span></h1>
+            <p class="muted">보관한 지원서는 여기서 열어 볼 수 있어요. 보관을 해제하면 홈에 다시 나타납니다.</p>
+          </div>
+        </header>
+        ${projects.length ? `
+          <div class="archive-tools">
+            <input type="search" id="archive-search" aria-label="보관한 지원서 검색" placeholder="지원서 이름, 분야, 문항, 본문 검색" value="${esc(S.archiveQuery)}">
+            <span class="muted small" role="status"></span>
+          </div>
+          <ul class="archive-list"></ul>` : `
+          <section class="hero-empty">${archiveIcon}
+            <h2 class="es-h">보관한 지원서가 없어요</h2>
+            <p>지원서 이름을 우클릭하거나 홈 카드의 ··· 메뉴에서 ‘보관’을 선택하세요.</p>
+            <a class="btn" href="#/">홈으로</a>
+          </section>`}
+      </div>`;
+    if (!projects.length) { S.archiveQuery = ''; return; }
+    const input = $('#archive-search');
+    function draw() {
+      S.archiveQuery = input.value;
+      const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = !words.length ? projects : projects.filter(p => {
+        const text = [p.name, p.role, ...p.questions.flatMap(q => [q.title, q.prompt, q.content])].join('\n').toLowerCase();
+        return words.every(word => text.includes(word));
+      });
+      $('.archive-tools [role="status"]').textContent = (words.length ? `${rows.length}개 · ` : '') + '최근 보관순';
+      $('.archive-list').innerHTML = rows.map(p => {
+        const date = new Date(p.archivedAt);
+        const day = `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
+        return `<li class="archive-row">
+          <a class="archive-link" href="#/p/${p.id}" data-pid="${p.id}" aria-haspopup="menu">
+            <span class="archive-title"><strong>${esc(p.name)}</strong>${statusPill(p.status)}</span>
+            <span class="muted small">${p.role ? esc(p.role) + ' · ' : ''}${p.questions.length}문항 · ${day} 보관</span>
+          </a>
+          <button class="btn small" data-act="unarchive-project" data-pid="${p.id}" aria-label="${esc(p.name)} 보관 해제">보관 해제</button>
+          ${menuButton(p)}
+        </li>`;
+      }).join('') || '<li class="archive-none muted">검색 결과가 없습니다.</li>';
+    }
+    input.addEventListener('input', draw);
+    draw();
+  }
+
+  function menuButton(p) {
+    return `<button type="button" class="icon-btn" data-act="project-menu" data-pid="${p.id}" aria-haspopup="menu" title="지원서 메뉴" aria-label="${esc(p.name)} 지원서 메뉴">${toolIcon('more')}</button>`;
+  }
+
+  // 링크의 왼쪽 클릭과 끌기는 그대로 두고 지원서 이름에서만 기본 메뉴를 대신한다.
+  function showProjectMenu(source, event) {
+    const p = findProject(source.dataset.pid);
+    if (!p) return;
+    event.preventDefault();
+    let menu = $('#project-menu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'project-menu';
+      menu.popover = 'auto';
+      menu.setAttribute('role', 'menu');
+      $('#app').append(menu);
+      menu.onclick = e => { if (e.target.closest('button')) menu.hidePopover(); };
+      menu.onkeydown = e => {
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          menu.hidePopover();
+          if (e.key === 'Escape') e.preventDefault();
+          return;
+        }
+        if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const items = $$('button', menu);
+        const next = items.indexOf(document.activeElement) + (e.key === 'ArrowUp' ? -1 : 1);
+        items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (next + items.length) % items.length].focus();
+      };
+      const dismiss = () => { if (menu.matches(':popover-open')) menu.hidePopover(); };
+      for (const type of ['blur', 'resize', 'hashchange']) window.addEventListener(type, dismiss);
+      document.addEventListener('scroll', e => { if (!menu.contains(e.target)) dismiss(); }, true);
+    }
+    if (menu.matches(':popover-open')) menu.hidePopover();
+    const item = (act, icon, label) => `<button role="menuitem" data-pid="${p.id}" data-act="${act}">${icon}${label}</button>`;
+    const writing = S.current?.qid ? S.current : WorkspaceTabs.writing();
+    const other = p.questions.length && p.id !== writing?.pid;
+    menu.setAttribute('aria-label', p.name + ' 지원서 메뉴');
+    menu.innerHTML = `<div class="menu-name" title="${esc(p.name)}">${esc(p.name)}</div>
+      ${item('project-settings', toolIcon('edit'), '지원서 설정')}
+      ${!p.archivedAt ? item('pin', PIN_SVG, p.pinned ? '고정 풀기' : '맨 위에 고정') : ''}
+      ${other ? item('project-tab', navSvg('<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 5.5v5m-2.5-2.5h5"/>'), '새 탭으로 열기') : ''}
+      ${other && writing ? item('project-beside', ICON_PANEL_R, '옆에 열기') : ''}
+      <hr>
+      ${p.archivedAt ? item('unarchive-project', toolIcon('undo'), '보관 해제') :
+        item('archive-project', navSvg('<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8.5h3"/>'), '보관')}`;
+    const box = source.getBoundingClientRect();
+    const atPointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+    menu.showPopover();
+    const x = atPointer ? event.clientX : box.left;
+    const y = atPointer ? event.clientY : box.bottom + 4;
+    menu.style.left = Math.max(6, Math.min(x, innerWidth - menu.offsetWidth - 6)) + 'px';
+    menu.style.top = Math.max(6, Math.min(y, innerHeight - menu.offsetHeight - 6)) + 'px';
+    $('button', menu).focus({ preventScroll: true });
+  }
+
+  document.addEventListener('contextmenu', event => {
+    const source = event.target.closest('.navproj, .pcard, .archive-link, .ph-title h1, [data-act="project-menu"]');
+    if (source && !event.defaultPrevented) showProjectMenu(source, event);
+  });
+
+  async function setArchived(el, archive) {
+    const p = findProject(el.dataset.pid);
+    if (!p || !!p.archivedAt === archive) return;
+    if (S.recoveryDrafts.has(p.id)) return toast('먼저 이 지원서의 임시본을 확인해 주세요.');
+    p.archivedAt = archive ? Date.now() : null;
+    if (archive) S.archiveQuery = '';
+    markDirty(p);
+    // 열려 있던 문항과 편집기의 실행 취소 기록은 보관 전과 똑같이 유지한다.
+    for (const pane of $$('.proj')) {
+      if (pane.dataset.pid !== p.id) continue;
+      $('.archived-label', pane).hidden = !archive;
+      $('[data-act="unarchive-project"]', pane).hidden = !archive;
+    }
+    renderNav();
+    if (S.route.view === 'home') renderHome();
+    if (S.route.view === 'archive') renderArchive();
+    if (S.route.view === 'search') renderSearch();
+    await saveNow();
+    if (findProject(p.id) !== p || !!p.archivedAt !== archive || S.conflict) return;
+    if (S.dirty.has(p.id)) return toast('보관 상태를 다시 저장하고 있습니다.', 'error');
+    toast(archive ? '지원서를 보관함으로 옮겼습니다' : '보관을 해제했습니다');
+  }
+
   Object.assign(ACTIONS, {
+    'project-menu': showProjectMenu,
+    'archive-project': el => setArchived(el, true),
+    'unarchive-project': el => setArchived(el, false),
+    'project-tab': el => WorkspaceTabs.openProject(el.dataset.pid, 'new'),
+    'project-beside': el => WorkspaceTabs.openProject(el.dataset.pid, 'beside'),
     'project-undo': undoDelete,
     'play-kongi': el => $('jaso-kongi', el).playClick(),
     pin: (el, e) => {
@@ -307,5 +457,5 @@ const { renderHome, renderNav, HomeUndo } = (() => {
     'toggle-nav': () => togglePanel('nav'),
   });
 
-  return { renderHome, renderNav, HomeUndo };
+  return { renderHome, renderNav, renderArchive, HomeUndo };
 })();

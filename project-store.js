@@ -306,6 +306,15 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
       }
     }
 
+    // 보관함 위치는 과거 지원서를 복원하거나 구버전 창이 저장해도 유지한다. 명시적인 null은 보관 해제다.
+    if (opts.restore || p.archivedAt === undefined) {
+      if (prev?.archivedAt === undefined) delete p.archivedAt;
+      else p.archivedAt = prev.archivedAt;
+    } else if (p.archivedAt !== null && (!Number.isSafeInteger(p.archivedAt) || p.archivedAt <= 0 ||
+        !Number.isFinite(new Date(p.archivedAt).getTime()))) {
+      throw httpError(400, '지원서 보관 시각이 올바르지 않습니다.');
+    }
+
     // 이전 버전에서 저장한 마감은 본문 편집이나 보관본 복원을 막지 않는다.
     if (!opts.restore && p.deadline !== undefined && p.deadline !== prev?.deadline && !JasoDeadline.isValid(p.deadline)) {
       throw httpError(400, '마감은 네 자리 연도의 올바른 날짜와 시각으로 입력해 주세요.');

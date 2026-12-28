@@ -48,7 +48,7 @@ const { renderSearch } = (() => {
     el.innerHTML = res.length ? `<p class="muted small">${res.length}개 문항</p>` + res.map(({ p, q, i }) => {
       const snip = snippet(q.content) || snippet(q.memo) || snippet(q.prompt);
       return `<a class="sresult" href="#/p/${p.id}/${q.id}">
-        <span class="sr-meta">${esc(p.name)} · ${i + 1}번</span>
+        <span class="sr-meta">${p.archivedAt ? '<span class="archived-label">보관 중</span>' : ''}${esc(p.name)} · ${i + 1}번</span>
         <span class="sr-title">${mark(q.title || '제목 없음')}</span>
         ${snip ? `<span class="sr-snip">${mark(snip)}</span>` : ''}
         ${writing && !(writing.pid === p.id && writing.qid === q.id) ? `<button class="btn small sr-beside" data-act="open-beside" data-pid="${p.id}" data-qid="${q.id}">쓰던 글 옆에 열기</button>` : ''}

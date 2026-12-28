@@ -23,8 +23,8 @@ const EditorSave = (() => {
   // ---------- 브라우저 임시본 · 이전 창 복구 ----------
 
   function projectDraftContent(p) {
-    const { name, role, deadline, url, memo, memoRich, status, pinned, defaultLimit, questions } = normalizeProject({ ...p });
-    return JSON.stringify([name, role, deadline, url, memo, memoRich, status, pinned, defaultLimit,
+    const { name, role, deadline, url, memo, memoRich, status, pinned, archivedAt, defaultLimit, questions } = normalizeProject({ ...p });
+    return JSON.stringify([name, role, deadline, url, memo, memoRich, status, pinned, archivedAt ?? null, defaultLimit,
       questions.map(({ updatedAt, ...q }) => q)]);
   }
 
@@ -37,7 +37,7 @@ const EditorSave = (() => {
     for (const entry of found.drafts) {
       const draft = entry.value, p = findProject(draft.project.id);
       if (!p || draft.project.questions.some(q => !q || typeof q !== 'object')) continue;
-      if (!draft.pastes?.length && projectDraftContent(draft.project) === projectDraftContent(p)) continue;
+      if (!draft.pastes?.length && projectDraftContent({ archivedAt: p.archivedAt, ...draft.project }) === projectDraftContent(p)) continue;
       if (!S.recoveryDrafts.has(p.id)) S.recoveryDrafts.set(p.id, []);
       S.recoveryDrafts.get(p.id).push(entry);
     }
@@ -516,7 +516,7 @@ const EditorSave = (() => {
           const saved = await api('PUT', `/projects/${c.id}?force=1`, savePayload(p));
           p.updatedAt = saved.updatedAt;
         } else if (p) {
-          Object.assign(p, normalizeProject({ ...c.server }));
+          Object.assign(p, normalizeProject({ archivedAt: null, ...c.server }));
         }
         S.dirty.delete(c.id);
         pasteRecords.delete(c.id);
@@ -839,7 +839,7 @@ const EditorSave = (() => {
       for (const sp of projects) {
         const lp = findProject(sp.id);
         if (!lp) { S.projects.push(normalizeProject(sp)); changed = true; }
-        else if (lp.updatedAt !== sp.updatedAt) { Object.assign(lp, normalizeProject(sp)); changed = true; }
+        else if (lp.updatedAt !== sp.updatedAt) { Object.assign(lp, normalizeProject({ archivedAt: null, ...sp })); changed = true; }
       }
       const before = S.projects.length;
       S.projects = S.projects.filter((p) => projects.some((sp) => sp.id === p.id));

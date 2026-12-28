@@ -176,6 +176,7 @@ const S = {
   matFilter: { q: '', tag: '' },
   sideMatQuery: '',
   searchQuery: '',
+  archiveQuery: '',
   fileCount: {}, // 지원서 id → 넣어 둔 파일 수 (파일 탭 숫자)
   dataDir: '',
   listFolderId: '',
@@ -381,6 +382,7 @@ async function route({ placeSheet = false } = {}) {
   else if (parts[0] === 'materials') S.route = { view: 'materials', mid: parts[1] };
   else if (parts[0] === 'specs') S.route = { view: 'specs', sid: parts[1] };
   else if (parts[0] === 'search') S.route = { view: 'search' };
+  else if (parts[0] === 'archive') S.route = { view: 'archive' };
   else if (parts[0] === 'trash') S.route = { view: 'trash' };
   else S.route = { view: 'home' };
   LibraryDrafts.leaveBlank();
@@ -426,9 +428,23 @@ function render() {
   else if (v === 'materials') renderMaterials();
   else if (v === 'specs') renderSpecs();
   else if (v === 'search') renderSearch();
+  else if (v === 'archive') renderArchive();
   else if (v === 'trash') renderTrash();
   else renderHome();
   renderNav();
+  setSaveState(S.saveState);
+}
+
+// 다른 지원서의 설정을 고쳐도 쓰던 편집기와 입력 중인 양식은 그대로 둔다.
+function refreshProjectViews(p) {
+  const view = S.route.view;
+  if (view === 'project' && (S.current?.pid === p.id || S.tabs?.items.some(t => t.pid === p.id))) return render();
+  renderNav();
+  WorkspaceTabs.drawBar();
+  if (view === 'home') renderHome();
+  if (view === 'archive') renderArchive();
+  if (view === 'search') renderSearch();
+  if (view === 'transfer' && S.route.pid === p.id) renderTransfer();
   setSaveState(S.saveState);
 }
 
@@ -505,7 +521,7 @@ function projectHtml(p, q, withSide = true) {
     <header class="proj-head">
       <div class="ph-title">
         <div class="eyebrow" title="${role}">${role}</div>
-        <h1 title="${esc(p.name)}">${esc(p.name)}</h1>
+        <h1 data-pid="${p.id}" title="${esc(p.name)}"><span class="archived-label" ${p.archivedAt ? '' : 'hidden'}>보관 중</span>${esc(p.name)}</h1>
       </div>
       <div class="ph-meta" ${draft ? 'inert' : ''}>
         ${dd ? `<span class="dd big ${dd.cls}">${dd.label}</span>` : ''}
@@ -519,6 +535,7 @@ function projectHtml(p, q, withSide = true) {
         <button class="btn ghost" data-act="read-project">전체 읽기</button>
         <button class="btn ghost" data-act="export-project">내보내기</button>
         <a class="btn ghost" href="#/reuse/${p.id}" title="이 양식으로 새 지원서 만들기">양식 재사용</a>
+        <button class="btn ghost" data-act="unarchive-project" data-pid="${p.id}" ${p.archivedAt ? '' : 'hidden'}>보관 해제</button>
         <button class="btn ghost" data-act="project-settings">지원서 설정</button>
         ${q && !draft ? '<button class="btn ghost first-doc-add" aria-label="새 탭으로 열기" title="새 탭으로 열기">+ 새 탭</button>' : ''}
       </div>
@@ -837,20 +854,25 @@ const ACTIONS = {
   'font-size': (el) => { S.prefs.size = Math.min(24, Math.max(13, S.prefs.size + Number(el.dataset.d))); savePrefs(); applyEditorPrefs(); },
 
   'project-delete': async (el, _event, tear = null) => {
-    const p = curProject();
-    if (!p || p.id !== el.dataset.pid) return;
+    const p = findProject(el.dataset.pid), opener = curProject();
+    if (!p) return;
     await saveNow();
-    if (!el.isConnected || curProject() !== p) return;
+    if (!el.isConnected || curProject() !== opener || findProject(p.id) !== p) return;
     if (S.dirty.has(p.id) || S.conflict || S.recoveryDrafts.has(p.id)) throw new Error('미저장 내용이 있어 삭제를 취소했습니다.');
     const { key } = await api('DELETE', '/projects/' + p.id);
     S.projects = S.projects.filter(x => x.id !== p.id);
     EditorSave.clearDraft(p.id);
     // 그사이 다른 화면으로 갔다면 찍어 둔 화면을 쓰지 않는다.
     const here = S.current?.pid === p.id;
-    if (!here) tear?.close(true);
+    if (!here) {
+      tear?.close(true);
+      if (el.isConnected) closeModal({ saved: true });
+      refreshProjectViews(p);
+      return toast('지원서와 첨부파일을 휴지통으로 옮겼습니다');
+    }
     const back = { key, pid: p.id, hash: location.hash, scroll: $('#ed')?.scrollTop || 0, tear };
     let offered = false;
-    await AppMotion.tearSheet(here ? tear : null, async torn => {
+    await AppMotion.tearSheet(tear, async torn => {
       if (el.isConnected) closeModal({ saved: true });
       if (S.current?.pid !== p.id) return renderNav();
       S.current = null;

@@ -71,13 +71,14 @@ test('소재 저장 뒤 파일이 복구되지 않았으면 휴지통 확인을 
   assert.match(nodes['#toast'].textContent, /휴지통/);
 });
 
-test('설정은 원래 지원서에만 저장한다. 순서 이동은 양식과 함께 저장한다', () => {
-  const { ctx, run, nodes, root, S, actions, emit } = page();
+function settingsPage() {
+  const app = page();
+  const { ctx, run, nodes, root, S, emit } = app;
   run(script('project-forms'));
   ctx.renderProject = noop;
-  ctx.render = noop;
+  ctx.refreshProjectViews = noop;
   const p = { id: 'A', name: 'A', defaultLimit: {}, questions: [{ id: 'q', title: 'old', limit: {} }, { id: 'r' }] };
-  const b = { id: 'B', name: 'B', questions: [{ id: 'b' }] };
+  const b = { id: 'B', name: 'B', defaultLimit: {}, questions: [{ id: 'b' }] };
   S.projects = [p, b];
   S.current = { pid: 'A', qid: 'q' };
   S.route = { view: 'project', pid: 'A', qid: 'q' };
@@ -92,8 +93,13 @@ test('설정은 원래 지원서에만 저장한다. 순서 이동은 양식과 
   };
   nodes['#modal-root form[data-form]'] = form;
   root.children = [form];
-  const move = { dataset: { d: '1' }, closest: () => form };
   const save = () => emit('keydown', { ctrlKey: true, code: 'KeyS', key: 's', preventDefault: noop, target: form });
+  return { ...app, p, b, form, save };
+}
+
+test('설정은 원래 지원서에만 저장한다. 순서 이동은 양식과 함께 저장한다', () => {
+  const { ctx, S, actions, p, b, form, save } = settingsPage();
+  const move = { dataset: { d: '1' }, closest: () => form };
   actions['question-settings']();
   actions['q-move'](move);
   assert.equal(p.questions[0].id, 'q');
@@ -119,6 +125,84 @@ test('설정은 원래 지원서에만 저장한다. 순서 이동은 양식과 
   S.current.pid = 'A';
   save();
   assert.equal(p.name, 'edited');
+});
+
+test('목록에서 보관과 해제는 선택한 지원서에만 적용하고 편집기와 고정을 유지한다', async () => {
+  const { ctx, run, nodes, S, actions, p, b } = settingsPage();
+  const current = S.current, saved = [];
+  Object.assign(ctx, {
+    LOGO: '', PhoneNotes: { button: noop }, syncCardHTML: noop, toolIcon: noop,
+    liveItems: () => [], markDirty: project => saved.push(project),
+  });
+  nodes['#nav'] = {};
+  S.prefs.navHidden = false;
+  b.pinned = true;
+  b.status = 'submitted';
+  const target = { dataset: { pid: b.id } };
+  run(script('home'));
+  S.recoveryDrafts.set(b.id, []);
+  await actions['archive-project'](target);
+  assert.equal(b.archivedAt, undefined);
+  S.recoveryDrafts.delete(b.id);
+  await actions['archive-project'](target);
+  await actions['archive-project'](target);
+  assert.deepEqual(saved, [b]);
+  assert.ok(b.archivedAt > 0);
+  assert.match(nodes['#nav'].innerHTML, /href="#\/archive"/);
+  assert.match(nodes['#nav'].innerHTML, /href="#\/p\/A"/);
+  assert.doesNotMatch(nodes['#nav'].innerHTML, /href="#\/p\/B"/);
+  await actions['unarchive-project'](target);
+  assert.match(nodes['#nav'].innerHTML, /href="#\/p\/B"/);
+  assert.deepEqual(saved, [b, b]);
+  assert.equal(b.archivedAt, null);
+  assert.equal(b.pinned, true);
+  assert.equal(b.status, 'submitted');
+  assert.equal(p.archivedAt, undefined);
+  assert.equal(S.current, current);
+});
+
+test('목록에서 연 설정은 현재 화면을 바꾸지 않고 지정한 지원서에만 저장한다', () => {
+  for (const view of ['project', 'home', 'archive', 'search']) {
+    const { ctx, S, actions, p, b, form, save } = settingsPage();
+    if (view !== 'project') {
+      S.route = { view };
+      S.current = null;
+      ctx.location.hash = '#/' + view;
+    }
+    const current = S.current, hash = ctx.location.hash;
+    form.dataset = { form: 'project' };
+    const saved = [], refreshed = [];
+    ctx.markDirty = project => saved.push(project);
+    ctx.refreshProjectViews = project => refreshed.push(project);
+    actions['project-settings']({ dataset: { pid: b.id } });
+    save();
+    assert.deepEqual(saved, [b]);
+    assert.deepEqual(refreshed, [b]);
+    assert.equal(p.name, 'A');
+    assert.equal(b.name, 'edited');
+    assert.equal(S.current, current);
+    assert.equal(ctx.location.hash, hash);
+  }
+});
+
+test('목록 설정은 없어진 지원서나 임시본을 덮어쓰지 않는다', () => {
+  const { ctx, S, actions, p, b, form, save } = settingsPage();
+  form.dataset = { form: 'project' };
+  let opened = 0;
+  ctx.openModal = () => { opened++; };
+  const open = pid => actions['project-settings']({ dataset: { pid } });
+  open('missing');
+  S.recoveryDrafts.set(b.id, []);
+  open(b.id);
+  assert.equal(opened, 0);
+  S.recoveryDrafts.clear();
+  open(b.id);
+  assert.equal(opened, 1);
+  S.projects = [p, { ...b }];
+  save();
+  assert.equal(b.name, 'B');
+  assert.equal(S.projects[1].name, 'B');
+  assert.equal(p.name, 'A');
 });
 
 test('복사 실패와 첨삭 취소를 알리고, 내보내기는 저장 충돌 중에도 먼저 미리보기를 연다', async () => {

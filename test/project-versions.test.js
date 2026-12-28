@@ -75,6 +75,42 @@ test('제출본은 재편집 후에도 불변이고, 전체 복원과 실제 재
   assert.deepEqual((await api('GET', source)).project, submitted);
 });
 
+test('보관과 해제는 고정·작성 상태와 독립적이며 구버전 저장이나 지원서 복원으로 바뀌지 않는다', async t => {
+  const { api } = await startServer(t);
+  const p = await api('POST', '/projects', { ...example, status: 'submitted', pinned: true });
+  const route = '/projects/' + p.id;
+  const versions = route + '/versions';
+  const history = route + '/history/' + p.questions[0].id;
+  const initial = await api('GET', history);
+  const [submitted] = await api('GET', versions);
+  const archivedAt = Date.now();
+  const archived = await api('PUT', route, { ...p, archivedAt });
+  assert.deepEqual(archived, { ...p, archivedAt, updatedAt: archived.updatedAt });
+  assert.deepEqual(await api('GET', '/projects'), [archived]);
+
+  const legacy = await api('PUT', route, { ...p, updatedAt: archived.updatedAt, memo: '다른 창의 메모' });
+  assert.equal(legacy.archivedAt, archivedAt);
+  const restore = (v, current) => api('POST', versions + '/' + v.id + '/restore', { updatedAt: current.updatedAt });
+  const restored = await restore(submitted, legacy);
+  assert.deepEqual(restored, { ...archived, updatedAt: restored.updatedAt });
+  const saved = (await api('GET', versions)).find(v => v.type === 'before-restore');
+  const active = await api('PUT', route, { ...restored, archivedAt: null });
+  assert.deepEqual(active, { ...p, archivedAt: null, updatedAt: active.updatedAt });
+  const again = await restore(saved, active);
+  assert.deepEqual(again, { ...legacy, archivedAt: null, updatedAt: again.updatedAt });
+  assert.deepEqual(await api('GET', history), initial);
+});
+
+test('잘못된 보관 시각은 저장하지 않는다', async t => {
+  const { api } = await startServer(t);
+  const p = await api('POST', '/projects', example);
+  const route = '/projects/' + p.id;
+  for (const archivedAt of [0, -1, 1.5, true, '123', Number.MAX_SAFE_INTEGER]) {
+    await assert.rejects(api('PUT', route, { ...p, archivedAt }), { status: 400 });
+  }
+  assert.deepEqual(await api('GET', route), p);
+});
+
 test('기존 제출 완료·합격·불합격 지원서의 첫 수정 전 원본을 한 번만 보관한다', async (t) => {
   const { api, dataDir } = await startServer(t);
   for (const status of ['submitted', 'passed', 'failed']) {

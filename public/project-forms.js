@@ -6,8 +6,9 @@ const ProjectForms = (() => {
   function targetOf(form) {
     const target = targets.get(form);
     if (!form?.isConnected || form.inert || !target) return;
-    const { p, q, hash } = target;
-    if (curProject() !== p || location.hash !== hash || (q && !p.questions.includes(q))) {
+    const { p, q, opener, hash } = target;
+    if (curProject() !== opener || location.hash !== hash || findProject(p.id) !== p ||
+        S.recoveryDrafts.has(p.id) || (q && !p.questions.includes(q))) {
       toast('지원서나 문항이 변경됐습니다. 설정을 다시 열어 주세요.', 'error');
       return;
     }
@@ -15,12 +16,12 @@ const ProjectForms = (() => {
   }
 
   // 입력한 내용과 커서 위치를 유지한다. Esc·닫기·취소는 공통 모달이 처리한다.
-  function openProjectForm(html, submit) {
+  function openProjectForm(html, submit, p = curProject()) {
     openModal(html, { wide: true, backdropClose: false });
     const form = $('#modal-root form[data-form]');
-    const p = curProject();
     const q = form.dataset.qid ? p.questions.find(item => item.id === form.dataset.qid) : null;
-    targets.set(form, { p, q, hash: location.hash, position: p.questions.indexOf(q) });
+    // 목록에서 연 설정은 편집 중인 지원서와 대상이 다를 수 있다.
+    targets.set(form, { p, q, opener: curProject(), hash: location.hash, position: p.questions.indexOf(q) });
     const backdrop = form.closest('.modal-back');
     backdrop.addEventListener('mousedown', event => {
       if (event.target === backdrop) event.preventDefault();
@@ -169,8 +170,10 @@ const ProjectForms = (() => {
     for (const el of $$('.limit-only', form)) el.style.display = unit === 'none' ? 'none' : '';
   }
 
-  function openProjectSettings() {
-    const p = curProject();
+  function openProjectSettings(pid) {
+    const p = pid === undefined ? curProject() : findProject(pid);
+    if (!p) return;
+    if (S.recoveryDrafts.has(p.id)) return toast('먼저 이 지원서의 임시본을 확인해 주세요.');
     const form = openProjectForm(`
       <form data-form="project">
         <div class="modal-head"><h3>지원서 설정</h3><button type="button" class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
@@ -185,7 +188,7 @@ const ProjectForms = (() => {
             <button class="btn primary" type="submit">저장</button>
           </div>
         </div>
-      </form>`, saveProjectSettings);
+      </form>`, saveProjectSettings, p);
     bindDeadline(form);
     bindProjectDelete(form, p);
   }
@@ -194,7 +197,7 @@ const ProjectForms = (() => {
     const control = $('.delete-solid', form);
     control.addEventListener('click', async () => {
       if (targetOf(form)?.p !== project || $('#modal-root .confirm-box')) return;
-      const tear = AppMotion.openTear();
+      const tear = curProject() === project ? AppMotion.openTear() : null;
       const box = await askDelete(project, tear);
       if (!box) return tear?.close();
       if (targetOf(form)?.p !== project) {
@@ -262,7 +265,7 @@ const ProjectForms = (() => {
     if (fv(form, 'applyAll').checked) for (const q of p.questions) q.limit = { ...p.defaultLimit };
     markDirty(p);
     closeModal({ saved: true });
-    render();
+    refreshProjectViews(p);
   }
 
   function openQuestionSettings(qid) {
@@ -304,7 +307,7 @@ const ProjectForms = (() => {
 
   Object.assign(ACTIONS, {
     'question-settings': () => openQuestionSettings(S.current.qid),
-    'project-settings': () => openProjectSettings(),
+    'project-settings': el => openProjectSettings(el?.dataset?.pid),
     'add-question': () => {
       const p = curProject();
       const q = normalizeQuestion({ title: `${p.questions.length + 1}번 문항`, limit: { ...p.defaultLimit } }, p.defaultLimit);

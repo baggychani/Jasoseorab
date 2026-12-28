@@ -374,6 +374,7 @@ const WorkspaceTabs = (() => {
     scheduleMarks();
   }
 
+  // 두 칸에서는 이름, 문항 번호, 남은 날짜를 한 줄에 두고 나머지는 메뉴에 넣어 본문 자리를 넓힌다.
   function buildPane(tab) {
     const p = findProject(tab.pid);
     const pane = tab.pane = document.createElement('section');
@@ -394,7 +395,29 @@ const WorkspaceTabs = (() => {
     const strip = document.createElement('div');
     strip.className = 'tab-strip';
     strip.append(list);
-    pane.append(strip, tab.root);
+    const head = $('.proj-head', tab.root), more = document.createElement('details');
+    more.className = 'tool-more pane-more';
+    more.innerHTML = '<summary class="icon-btn" aria-label="지원서 메뉴" title="지원서 메뉴">' + toolIcon('more') + '</summary>';
+    more.append($('.ph-actions', head));
+    $('.ph-actions', more).prepend($('.chip-select', head));
+    $('.ph-title', head).after(strip);
+    more.onclick = e => { if (e.target.closest('.btn')) more.open = false; };
+    head.append(more);
+    bindPrompt($('.q-prompt', tab.root));
+    pane.append(tab.root);
+  }
+
+  // 긴 질문은 두 줄만 보이고 누르면 펼친다. 글을 선택하려고 끈 때는 그대로 둔다.
+  function bindPrompt(prompt) {
+    if (!prompt) return;
+    prompt.onpointerenter = () => {
+      const long = prompt.classList.contains('open') || prompt.scrollHeight > prompt.clientHeight + 1;
+      prompt.classList.toggle('long', long);
+      prompt.title = long ? '누르면 질문을 펼치거나 접어요' : '';
+    };
+    prompt.onclick = () => {
+      if (prompt.classList.contains('long') && getSelection().isCollapsed) prompt.classList.toggle('open');
+    };
   }
 
   function horizontalWheel(list) {

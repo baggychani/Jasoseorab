@@ -415,7 +415,7 @@ function showPicked() {
 
 function render() {
   const v = S.route.view;
-  if (S.tabs && v !== 'project') WorkspaceTabs.leave();
+  if (S.tabs && v !== 'project') WorkspaceTabs.pause();
   if (v !== 'project') S.current = null;
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
@@ -443,8 +443,8 @@ function answerHtml() {
 
 function renderProject() {
   const p = findProject(S.route.pid);
-  if (S.tabs) WorkspaceTabs.reconcile(p);
   if (!p) {
+    if (S.tabs) WorkspaceTabs.pause();
     $('#main').innerHTML = `<div class="page"><p>지원서를 찾을 수 없습니다. <a href="#/">홈으로</a></p></div>`;
     S.current = null;
     return;
@@ -456,17 +456,20 @@ function renderProject() {
     S.route.qid = q.id;
     history.replaceState(null, '', `#/p/${p.id}/${q.id}`);
   }
+  if (typeof WorkspaceTabs !== 'undefined') WorkspaceTabs.reconcile(p);
   if (q) { S.prefs.lastQ[p.id] = q.id; savePrefs(); }
   S.current = { pid: p.id, qid: q ? q.id : null };
   ProjectFiles.enter(p);
 
   $('#main').innerHTML = projectHtml(p, q);
-  watchHeadH();
+  if (!S.tabs) watchHeadH();
   if (q) {
-    initEditor($('.proj'), q);
-    setActiveEditor($('.proj'), true);
-    applyEditorPrefs();
     if (S.tabs) WorkspaceTabs.mount();
+    else {
+      initEditor($('.proj'), q);
+      setActiveEditor($('.proj'), true);
+    }
+    applyEditorPrefs();
     renderSide();
   }
   setSaveState(S.saveState);
@@ -475,6 +478,7 @@ function renderProject() {
 function initEditor(root, q) {
   const ed = $('.answer-wrap textarea', root);
   ed.value = q.content;
+  bindAnswerHistory(ed);
   bindAnnotations(ed, q);
   updateCounter(q, root);
 }
@@ -514,6 +518,7 @@ function projectHtml(p, q, withSide = true) {
         <button class="btn ghost" data-act="export-project">내보내기</button>
         <a class="btn ghost" href="#/reuse/${p.id}" title="이 양식으로 새 지원서 만들기">양식 재사용</a>
         <button class="btn ghost" data-act="project-settings">지원서 설정</button>
+        ${q && !draft ? '<button class="btn ghost first-doc-add" aria-label="새 탭으로 열기" title="새 탭으로 열기">+ 새 탭</button>' : ''}
       </div>
     </header>
     ${draft ? EditorSave.recoveryBanner(p) : ''}
@@ -571,7 +576,7 @@ function projectHtml(p, q, withSide = true) {
 // 다른 화면에서는 마지막 값을 그대로 둬서 막대가 화면마다 들썩이지 않게 함.
 var headRO; // var: 첫 렌더가 이 줄보다 먼저 돌아도 안전
 function syncHeadH() {
-  if (S.tabs) return;
+  if (S.tabs && WorkspaceTabs.split(S.tabs)) return;
   const body = $('.proj-body');
   if (!body || !body.offsetParent) return;
   const y = Math.round(body.getBoundingClientRect().top);
@@ -598,7 +603,7 @@ function qItemHtml(p, q, i, selected = S.current?.qid) {
   const w = max ? Math.min(100, (v / max) * 100) : v ? 100 : 0;
   const st = meterState(v, q.limit);
   const label = `${i + 1}번 ${q.title || '제목 없음'} · ${fmt(v)}${max ? '/' + fmt(max) : ''}${UNIT_LABEL[q.limit.unit]}`;
-  return `<a class="qitem ${selected === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" draggable="true" data-pid="${p.id}" data-qid="${q.id}" title="${esc(label)} · 끌어서 열기 (Shift+클릭)" aria-label="${esc(label)}">
+  return `<a class="qitem ${selected === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" draggable="true" data-pid="${p.id}" data-qid="${q.id}" title="${esc(label)} · Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할" aria-label="${esc(label)}">
     <span class="qn">${i + 1}</span>
     <span class="qbody">
       <span class="qt">${esc(q.title || '제목 없음')}</span>
@@ -611,7 +616,7 @@ function qItemHtml(p, q, i, selected = S.current?.qid) {
 }
 
 function updateQItem(p, q) {
-  if (S.tabs) return; // 두 칸에서는 문항 번호만 표시하므로 입력 중 다시 그릴 정보가 없다.
+  if (S.tabs && WorkspaceTabs.split(S.tabs)) return;
   const i = p.questions.indexOf(q);
   for (const el of $$('.qitem')) {
     if (el.dataset.pid !== p.id || el.dataset.qid !== q.id) continue;

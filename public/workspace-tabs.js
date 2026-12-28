@@ -1,19 +1,41 @@
 'use strict';
 
-// 화면에 보이는 두 문항만 보관한다. 한 문항만 남으면 일반 편집기로 돌아간다.
+// items는 열린 순서, pair는 함께 보던 두 문항이다. 다른 탭으로 이동해도 쌍은 유지한다.
 const WorkspaceTabs = (() => {
   const same = (a, b) => a.pid === b.pid && a.qid === b.qid;
+  const split = state => !!state?.pair?.includes(state.active);
+  const visible = state => split(state) ? state.pair : [state.active];
+  const question = t => findProject(t.pid)?.questions.find(q => q.id === t.qid);
+  let observer, parked;
 
-  function place(items, active, target, side) {
+  function place(state, target, mode) {
+    const { items, active, pair } = state;
     const existing = items.find(t => same(t, target));
-    if (existing) {
-      // 클릭은 이미 열린 문항으로 이동하고, 반대쪽으로 끌면 두 칸을 맞바꾼다.
-      if (side != null && items[side] !== existing) items.reverse();
-      return existing;
+    const tab = existing || target;
+    if (mode === 0 || mode === 1) {
+      if (split(state)) {
+        if (pair[1 - mode] === tab) pair.reverse();
+        else pair[mode] = tab;
+      } else if (tab !== active) {
+        state.pair = mode === 0 ? [tab, active] : [active, tab];
+      }
+    } else if (mode === 'here' && !existing) {
+      items[items.indexOf(active)] = tab;
+      if (split(state)) pair[pair.indexOf(active)] = tab;
     }
-    if (items.length === 1) items.splice(side ?? 1, 0, target);
-    else items[side ?? items.indexOf(active)] = target;
-    return target;
+    if (!existing && mode !== 'here') items.push(tab);
+    if (mode !== 'background') state.active = tab;
+  }
+
+  function remove(state, tab) {
+    const { items, pair } = state;
+    const index = items.indexOf(tab);
+    if (index < 0) return;
+    items.splice(index, 1);
+    if (state.active === tab) {
+      state.active = (pair.includes(tab) && pair.find(t => t !== tab)) || items[Math.min(index, items.length - 1)];
+    }
+    if (pair.includes(tab)) state.pair = [];
   }
 
   function pick(p, current, index, opened) {
@@ -22,24 +44,59 @@ const WorkspaceTabs = (() => {
     return p.questions.find(available) || p.questions.find(q => q.id !== current.qid) || p.questions[0];
   }
 
-  const question = t => findProject(t.pid)?.questions.find(q => q.id === t.qid);
-  let numberObserver;
+  // 단일 화면의 도구 설정과 두 칸에서의 접힘 상태를 따로 기억한다.
+  function layout() {
+    const state = S.tabs;
+    if (split(state) && !state.before) {
+      state.before = { sideHidden: S.prefs.sideHidden };
+      S.prefs.sideHidden = state.collapsed ?? true;
+    } else if (!split(state) && state.before) {
+      state.collapsed = S.prefs.sideHidden;
+      Object.assign(S.prefs, state.before);
+      state.before = null;
+    }
+    applyLayout();
+  }
+
   function leave() {
-    numberObserver?.disconnect();
+    observer?.disconnect();
     Object.assign(S.prefs, S.tabs.before);
+    S.tabs.before = null;
     S.tabs = null;
   }
 
-  // 다른 창에서 삭제·복구되거나 주소로 다른 문항에 들어간 경우 이전 DOM으로 쓰지 않는다.
-  function reconcile(p) {
-    const { items, active } = S.tabs;
-    if (!p || !same(active, S.route) || items.some(t => !question(t) || S.recoveryDrafts.has(t.pid))) {
-      leave();
-      applyLayout();
-    }
+  function pause() {
+    remember();
+    parked = S.tabs;
+    if (split(parked)) parked.collapsed = S.prefs.sideHidden;
+    leave();
+    detach(parked.items);
   }
 
-  function open({ pid, qid }, side) {
+  // 복구 대기 중이거나 삭제된 문항만 제외한다. 다른 창에서 바뀐 본문은 새 데이터로 그린다.
+  function reconcile(p) {
+    if (!p?.questions.some(q => q.id === S.route.qid) || S.recoveryDrafts.has(p.id)) {
+      if (S.tabs) pause();
+      return;
+    }
+    if (parked) {
+      S.tabs = parked;
+      parked = null;
+    }
+    const state = S.tabs;
+    if (!state) return;
+    remember();
+    state.items = state.items.filter(t => question(t) && !S.recoveryDrafts.has(t.pid));
+    if (state.pair?.some(t => !state.items.includes(t))) state.pair = [];
+    const active = state.items.find(t => same(t, S.route));
+    if (active) state.active = active;
+    else if (state.items.length) place(state, { pid: p.id, qid: S.route.qid }, 'new');
+    if (state.items.length < 2) leave();
+    if (S.tabs) layout();
+    else applyLayout();
+  }
+
+  function open({ pid, qid }, mode = 'here') {
     const p = findProject(pid), current = S.current;
     if (!p || !curQuestion() || S.recoveryDrafts.has(current.pid)) return;
     if (S.recoveryDrafts.has(pid)) return toast('먼저 이 지원서의 임시본을 확인해 주세요.');
@@ -49,35 +106,51 @@ const WorkspaceTabs = (() => {
     if (!q) return toast('열 수 있는 문항이 없습니다.');
     const target = { pid, qid: q.id };
     if (!S.tabs) {
-      if (same(current, target)) return $('#ed').focus();
-      const active = { ...current };
-      const items = [active];
-      place(items, active, target, side);
-      S.tabs = { active, items, share: 50, before: { sideHidden: S.prefs.sideHidden } };
-      S.prefs.sideHidden = true;
-      applyLayout();
-      mount();
-      select(target);
-      return;
+      if (same(current, target)) {
+        if (mode !== 'background') $('#ed').focus();
+        return;
+      }
+      const active = { ...current, root: $('.proj'), ed: $('#ed') };
+      tabEditors.add(active.ed);
+      S.tabs = { active, items: [active], pair: [], share: 50 };
     }
-    const { items, active } = S.tabs;
-    const tab = place(items, active, target, side);
-    draw();
-    select(tab);
+    change(state => place(state, target, mode), mode !== 'background');
   }
 
   function close(tab) {
-    const next = S.tabs.items.find(t => t !== tab);
-    changeCurrent(next);
-    const scroll = next.ed.scrollTop;
-    leave();
-    render();
-    // 원래 textarea를 되돌려 닫은 직후에도 입력 취소와 커서 위치를 유지한다.
-    $('.answer-wrap').replaceWith(next.ed.parentElement);
-    $('.paste-compare').replaceWith($('.paste-compare', next.root));
-    setActiveEditor($('.proj'), true);
-    next.ed.focus({ preventScroll: true });
-    next.ed.scrollTop = scroll;
+    if (S.tabs?.items.includes(tab)) change(state => remove(state, tab), tab === S.tabs.active);
+  }
+
+  function change(edit, focus = true) {
+    const state = S.tabs, previous = visible(state).slice(), old = state.active;
+    remember();
+    edit(state);
+    const next = visible(state);
+    const redraw = next.length !== previous.length || next.some((t, i) => t !== previous[i]);
+    if (state.items.length === 1) {
+      const last = state.active;
+      changeCurrent(last);
+      leave();
+      applyLayout();
+      if (!redraw) {
+        $('.doc-bar').remove();
+        watchHeadH();
+        return;
+      }
+      renderProject();
+      attach(last, $('.proj'));
+      restore(last, focus);
+      scheduleMarks();
+    } else if (redraw) {
+      changeCurrent(state.active);
+      renderProject();
+      if (focus) restore(state.active, true);
+    } else {
+      // 백그라운드 열기, 닫기, 두 칸 사이 포커스 이동은 편집기와 도구를 그대로 둔다.
+      select(state.active, old, focus);
+      drawBar();
+    }
+    for (const link of $$('.navproj')) link.classList.toggle('active', link.dataset.pid === S.current.pid);
   }
 
   function changeCurrent(tab) {
@@ -97,112 +170,258 @@ const WorkspaceTabs = (() => {
     ProjectFiles.enter(curProject());
   }
 
-  // 공용 도구가 참조하는 입력칸과 강조 레이어만 바꾼다. 포커스 이동으로 본문을 다시 그리지 않는다.
-  function select(tab, focus = true) {
-    const { active } = S.tabs;
-    if (tab !== active) {
+  function remember() {
+    for (const tab of S.tabs.items) {
+      const ed = tab.ed;
+      if (!ed?.isConnected) continue;
+      tab.model ??= question(tab);
+      tab.pos = {
+        start: ed.selectionStart, end: ed.selectionEnd, direction: ed.selectionDirection,
+        scroll: ed.scrollTop, page: tab.root.scrollTop, list: $('.qlist', tab.root)?.scrollTop || 0,
+        main: $('#main').scrollTop,
+      };
+      tab.hint = $('.paste-compare', tab.root);
+    }
+  }
+
+  // 보이지 않는 탭은 입력칸과 붙여넣기 기록만 보관한다.
+  function detach(items) {
+    for (const t of items) {
+      t.pane = t.root = null;
+      t.ed?.parentElement.remove();
+      t.hint?.remove();
+    }
+  }
+
+  function attach(tab, root) {
+    const q = question(tab);
+    if (tab.model === q && tab.ed?.value === q.content) {
+      $('.answer-wrap', root).replaceWith(tab.ed.parentElement);
+      $('.paste-compare', root).replaceWith(tab.hint);
+      updateCounter(q, root);
+    } else {
+      initEditor(root, q);
+      tab.ed = $('.answer-wrap textarea', root);
+      tab.pos = null;
+      tab.model = q;
+    }
+    tab.root = root;
+    tabEditors.add(tab.ed);
+    tab.ed.setAttribute('aria-label', describe(tab));
+    const active = !S.tabs || tab === S.tabs.active;
+    setActiveEditor(root, active);
+    if (!active) $('.answer-marks', root).replaceChildren();
+  }
+
+  function restore(tab, focus) {
+    if (focus) tab.ed.focus({ preventScroll: true });
+    const pos = tab.pos;
+    if (!pos) return;
+    tab.ed.setSelectionRange(pos.start, pos.end, pos.direction);
+    tab.ed.scrollTop = pos.scroll;
+    tab.root.scrollTop = pos.page;
+    if (!split(S.tabs)) $('#main').scrollTop = pos.main;
+    const list = $('.qlist', tab.root);
+    if (list) list.scrollTop = pos.list;
+  }
+
+  function select(tab, old, focus) {
+    if (old !== tab) {
       changeCurrent(tab);
       S.tabs.active = tab;
-      setActiveEditor(active.root, false);
-      $('.answer-marks', active.root).replaceChildren();
+      setActiveEditor(old.root, false);
+      $('.answer-marks', old.root).replaceChildren();
       setActiveEditor(tab.root, true);
       for (const link of $$('.navproj')) link.classList.toggle('active', link.dataset.pid === tab.pid);
       renderSide();
       setSaveState(S.saveState);
     }
-    for (const t of S.tabs.items) {
-      t.pane.classList.toggle('current', t === tab);
-      $('.doc-name', t.pane).setAttribute('aria-pressed', String(t === tab));
-    }
+    for (const t of visible(S.tabs)) t.pane?.classList.toggle('current', t === tab);
     if (focus) tab.ed.focus({ preventScroll: true });
     scheduleMarks();
   }
 
+  // 한 화면에서는 원래 문항 목록과 패널을 쓴다. 분할할 때만 번호를 위로 옮긴다.
   function mount() {
-    const { active } = S.tabs;
-    active.root = $('.proj');
-    active.ed = $('#ed');
-    const bar = $('.rz[data-rz="side"]'), side = $('#side');
-    const workspace = document.createElement('div');
-    workspace.className = 'tabbed';
-    workspace.innerHTML = '<div class="tab-desk"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div></div>';
-    workspace.append(bar, side);
-    $('#main').replaceChildren(workspace);
-    bindDivider($('.tab-divider'));
-    for (const t of S.tabs.items) {
-      t.pane = null;
-      if (t !== active) t.root = null;
+    const { active, items, share } = S.tabs;
+    const root = $('.proj');
+    observer?.disconnect();
+    detach(items);
+    attach(active, root);
+    if (split(S.tabs)) {
+      const workspace = document.createElement('div');
+      workspace.className = 'tabbed';
+      workspace.innerHTML = '<div class="tab-desk"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div></div>';
+      workspace.append($('.rz[data-rz="side"]'), $('#side'));
+      $('#main').replaceChildren(workspace);
+      const desk = $('.tab-desk');
+      bindDivider($('.tab-divider'));
+      for (const [i, t] of S.tabs.pair.entries()) {
+        if (t !== active) {
+          const template = document.createElement('template');
+          template.innerHTML = projectHtml(findProject(t.pid), question(t), false);
+          attach(t, template.content.firstElementChild);
+        }
+        buildPane(t);
+        if (i) desk.append(t.pane);
+        else desk.prepend(t.pane);
+      }
+      setShare(share);
     }
-    draw();
-    select(active, false);
+    drawBar();
+    for (const t of visible(S.tabs)) restore(t, false);
+    scheduleMarks();
   }
 
   function buildPane(tab) {
-    const p = findProject(tab.pid), q = question(tab);
-    if (!tab.root) {
-      const template = document.createElement('template');
-      template.innerHTML = projectHtml(p, q, false);
-      tab.root = template.content.firstElementChild;
-      initEditor(tab.root, q);
-      tab.ed = $('.answer-wrap textarea', tab.root);
-    }
-
-    const title = [p.name, p.questions.indexOf(q) + 1 + '번', q.title].join(' ');
-    tab.ed.setAttribute('aria-label', title);
+    const p = findProject(tab.pid);
     const pane = tab.pane = document.createElement('section');
-    pane.className = 'tab-pane';
-    pane.innerHTML = '<div class="tab-strip"><button class="doc-name" draggable="true"></button>' +
-      '<button class="doc-close" title="탭 닫기">×</button></div>';
-    const name = $('.doc-name', pane);
-    name.textContent = p.name;
-    name.title = title;
-    name.dataset.pid = p.id;
-    name.dataset.qid = q.id;
-    name.onclick = () => select(tab);
-    const closeButton = $('.doc-close', pane);
-    closeButton.setAttribute('aria-label', title + ' 닫기');
-    closeButton.onclick = () => close(tab);
-
-    // 기존 문항 링크를 탭 제목 옆으로 옮겨 드래그와 키보드 조작을 그대로 쓴다.
+    pane.className = 'tab-pane' + (tab === S.tabs.active ? ' current' : '');
+    pane.setAttribute('aria-label', describe(tab));
     const list = $('.qlist', tab.root);
     $('.rz[data-rz="ql"]', tab.root).remove();
     for (const [i, link] of $$('.qitem', list).entries()) {
       $('.qbody', link).remove();
-      link.title = (i + 1) + '번 ' + (p.questions[i].title || '제목 없음');
-      link.setAttribute('aria-label', link.title);
+      const label = (i + 1) + '번 ' + (p.questions[i].title || '제목 없음');
+      link.title = label + ' · Ctrl+클릭으로 새 탭 · Shift+클릭으로 분할';
+      link.setAttribute('aria-label', label);
       if (link.classList.contains('active')) link.setAttribute('aria-current', 'true');
     }
     const add = $('.add-q', list);
     if (add) add.textContent = '+';
+    horizontalWheel(list);
+    const strip = document.createElement('div');
+    strip.className = 'tab-strip';
+    strip.append(list);
+    pane.append(strip, tab.root);
+  }
+
+  function horizontalWheel(list) {
     list.addEventListener('wheel', e => {
       if (e.ctrlKey || e.deltaX || list.scrollWidth <= list.clientWidth) return;
       e.preventDefault();
       list.scrollLeft += e.deltaY;
     }, { passive: false });
-    name.after(list);
-    pane.append(tab.root);
   }
 
-  function revealNumber(list) {
+  function reveal(list) {
+    if (list.classList.contains('doc-list')) {
+      $('.doc-more').hidden = list.scrollWidth <= list.clientWidth;
+    }
     if (!list.clientWidth || list.scrollWidth <= list.clientWidth) return;
-    const link = $('.qitem.active', list);
-    if (link.offsetLeft < list.scrollLeft || link.offsetLeft + link.offsetWidth > list.scrollLeft + list.clientWidth) {
+    const link = $('.active', list);
+    if (link && (link.offsetLeft < list.scrollLeft || link.offsetLeft + link.offsetWidth > list.scrollLeft + list.clientWidth)) {
       list.scrollLeft = link.offsetLeft - (list.clientWidth - link.offsetWidth) / 2;
     }
   }
 
-  function draw() {
-    const desk = $('.tab-desk');
-    const { items, share } = S.tabs;
-    numberObserver?.disconnect();
-    for (const pane of $$('.tab-pane')) if (!items.some(t => t.pane === pane)) pane.remove();
-    for (const t of items) if (!t.pane) buildPane(t);
-    if (desk.firstElementChild !== items[0].pane) desk.prepend(items[0].pane);
-    if (desk.lastElementChild !== items[1].pane) desk.append(items[1].pane);
-    setShare(share);
-    // 창 크기뿐 아니라 경계선이나 도구 패널을 움직일 때도 선택 번호를 보이게 한다.
-    numberObserver ??= new ResizeObserver(entries => entries.forEach(e => revealNumber(e.target)));
-    for (const t of items) numberObserver.observe($('.qlist', t.pane));
+  function describe(t) {
+    const p = findProject(t.pid), q = question(t);
+    return [p.name, p.questions.indexOf(q) + 1 + '번', q.title].join(' ');
+  }
+
+  // 같은 이름의 지원서만 연도 또는 순번으로 구별한다. 문항 번호는 폭이 좁아져도 남긴다.
+  function suffix(p, projects) {
+    const group = projects.filter(other => other.name === p.name);
+    if (group.length < 2) return '';
+    const year = item => item.deadline?.slice(0, 4) || (item.createdAt && String(new Date(item.createdAt).getFullYear()));
+    const y = year(p);
+    if (/^\d{4}$/.test(y) && group.filter(item => year(item) === y).length === 1) return '’' + y.slice(-2);
+    group.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return '(' + (group.indexOf(p) + 1) + ')';
+  }
+
+  const halves = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M10 3v14"/></svg>';
+  const merge = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M4 10h4l-2-2m0 4 2-2m8 0h-4l2 2m0-4-2 2"/></svg>';
+  function drawBar() {
+    const { items, active, pair } = S.tabs;
+    let bar = $('.doc-bar');
+    if (!bar) {
+      bar = document.createElement('nav');
+      bar.className = 'doc-bar';
+      bar.setAttribute('aria-label', '문항 탭');
+      bar.innerHTML = '<div class="doc-list"></div><button class="doc-more" title="열린 탭 목록" aria-label="열린 탭 목록" hidden>⌄</button><button class="doc-add" title="새 탭으로 열기" aria-label="새 탭으로 열기">+</button>';
+      $('#main').prepend(bar);
+      horizontalWheel($('.doc-list', bar));
+      $('.doc-more', bar).onclick = () => picker(true);
+      $('.doc-add', bar).onclick = () => picker(false);
+    }
+    const list = $('.doc-list', bar);
+    const projects = [...new Set(items.map(t => findProject(t.pid)))];
+    const buttons = items.map(t => {
+      const p = findProject(t.pid), title = describe(t);
+      const current = t === active, paired = pair.includes(t);
+      const group = document.createElement('div');
+      group.className = 'doc-tab' + (current ? ' active' : '') + (paired ? ' paired' : '');
+      const name = document.createElement('button');
+      name.className = 'doc-name';
+      name.draggable = true;
+      name.dataset.pid = t.pid;
+      name.dataset.qid = t.qid;
+      name.setAttribute('aria-pressed', String(current));
+      name.setAttribute('aria-label', title);
+      name.title = title;
+      name.innerHTML = '<span>' + esc(p.name) + '</span><b>' + suffix(p, projects) + ' ' + (p.questions.indexOf(question(t)) + 1) + '번</b>';
+      name.onclick = e => open(t, e.shiftKey && !current ? beside() : 'new');
+      name.onauxclick = e => { if (e.button === 1) close(t); };
+      group.append(name);
+      function action(cls, icon, label, run) {
+        const btn = document.createElement('button');
+        btn.className = cls;
+        btn.innerHTML = icon;
+        btn.title = label;
+        btn.setAttribute('aria-label', title + ' ' + label);
+        btn.onclick = run;
+        group.append(btn);
+      }
+      if (paired) action('doc-split', merge, '분할 해제', () => change(state => {
+        if (split(state)) state.active = t;
+        state.pair = [];
+      }));
+      else if (!current) action('doc-split', halves, '옆에 열기', () => open(t, beside()));
+      action('doc-close', '×', '탭 닫기', () => close(t));
+      return group;
+    });
+    list.replaceChildren(...buttons);
+    observer ??= new ResizeObserver(entries => {
+      for (const entry of entries) if (entry.target.isConnected) reveal(entry.target);
+    });
+    observer.observe(list);
+    reveal(list);
+    for (const numbers of $$('.tab-strip .qlist')) observer.observe(numbers);
+    if (!split(S.tabs)) watchHeadH();
+  }
+
+  function picker(onlyOpen) {
+    const opened = S.tabs?.items || [S.current];
+    const projects = [curProject(), ...S.projects.filter(p => p !== curProject())];
+    const choices = onlyOpen ? opened : projects.flatMap(p => p.questions.map(q => ({ pid: p.id, qid: q.id })));
+    const heading = onlyOpen ? '열린 탭' : '새 탭으로 열기';
+    openModal('<div class="modal-head"><h3>' + heading + '</h3><button type="button" class="icon-btn" data-act="modal-close" aria-label="닫기">×</button></div>' +
+      '<input class="doc-filter" type="search" aria-label="지원서 또는 문항 찾기" placeholder="지원서 또는 문항 찾기">' +
+      '<div class="doc-choices"></div>');
+    const filter = $('.doc-filter'), list = $('.doc-choices');
+    function fill() {
+      const words = filter.value.toLowerCase().trim().split(/\s+/);
+      const matches = choices.filter(t => words.every(w => describe(t).toLowerCase().includes(w)));
+      list.innerHTML = matches.map(t => {
+        const p = findProject(t.pid), q = question(t);
+        const num = p.questions.indexOf(q) + 1;
+        const mark = same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
+        return '<button type="button"><span>' + esc(p.name) + ' ' + suffix(p, projects) + '</span><strong>' + num + '번 ' + esc(q.title || '제목 없음') + '</strong><small>' + mark + '</small></button>';
+      }).join('') || '<p class="muted">일치하는 문항이 없습니다.</p>';
+      list.scrollTop = 0;
+      for (const [i, btn] of $$('button', list).entries()) btn.onclick = e => {
+        closeModal();
+        open(matches[i], e.shiftKey ? beside() : 'new');
+      };
+    }
+    filter.oninput = fill;
+    filter.onkeydown = e => {
+      if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); $('button', list)?.click(); }
+    };
+    fill();
+    filter.focus();
   }
 
   function setShare(value) {
@@ -235,13 +454,16 @@ const WorkspaceTabs = (() => {
   }
 
   function followEditor(e) {
-    if (!S.tabs) return;
+    if (!split(S.tabs) || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const pane = e.target.closest?.('.tab-pane');
-    if (!pane || pane === S.tabs.active.pane || e.target.closest('.doc-close')) return;
-    const tab = S.tabs.items.find(t => t.pane === pane);
-    if (tab) select(tab, false);
+    if (!pane || pane === S.tabs.active.pane) return;
+    const tab = S.tabs.pair.find(t => t.pane === pane);
+    if (tab) {
+      select(tab, S.tabs.active, false);
+      drawBar();
+    }
   }
-  // 포커스를 받지 않는 링크와 버튼도 원래 속한 문항에 작용해야 한다.
+  // 포커스를 받지 않는 버튼도 원래 속한 문항에 작용해야 한다.
   for (const type of ['focusin', 'click', 'beforeinput', 'input', 'change']) {
     document.addEventListener(type, followEditor, true);
   }
@@ -269,6 +491,7 @@ const WorkspaceTabs = (() => {
     if (panes.length === 2) return panes[1].contains(e.target) ? 1 :
       panes[0].contains(e.target) ? 0 : Number(e.clientX >= panes[1].getBoundingClientRect().left);
     const rect = $('.tab-desk, .editor').getBoundingClientRect();
+    if (window.innerWidth <= 620) return Number(e.clientY >= rect.top + rect.height / 2);
     return Number(e.clientX >= rect.left + rect.width / 2);
   }
   document.addEventListener('dragover', e => {
@@ -288,19 +511,33 @@ const WorkspaceTabs = (() => {
   });
   document.addEventListener('dragleave', e => { if (drag && !e.relatedTarget) clearDrop(); });
   document.addEventListener('dragend', endDrag);
-  document.addEventListener('click', e => {
-    const el = e.target.closest(source);
-    if (!el || el.matches('.doc-name') || !curQuestion() || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.shiftKey) {
-      e.preventDefault();
-      const rightActive = S.tabs && S.tabs.items[1] === S.tabs.active;
-      open(el.dataset, rightActive ? 0 : 1);
-    } else if (S.tabs && !S.recoveryDrafts.has(el.dataset.pid) && findProject(el.dataset.pid)?.questions.length) {
-      e.preventDefault();
-      const selected = S.tabs.active.pid === el.dataset.pid
-        ? S.tabs.active : S.tabs.items.find(t => t.pid === el.dataset.pid);
-      open(el.dataset.qid || !selected ? el.dataset : selected);
-    }
+  function beside() {
+    return split(S.tabs) && S.tabs.pair[1] === S.tabs.active ? 0 : 1;
+  }
+
+  document.addEventListener('mousedown', e => {
+    if (!curQuestion() || !e.target.closest(source)) return;
+    if (e.button === 1 || e.ctrlKey || e.metaKey || e.shiftKey) e.preventDefault();
   }, true);
-  return { mount, leave, reconcile, open, close, pick, place };
+
+  function followLink(e) {
+    const el = e.target.closest(source);
+    if (!el || el.matches('.doc-name') || !curQuestion() || e.altKey) return;
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    const { pid, qid } = el.dataset;
+    if (e.ctrlKey || e.metaKey || e.button === 1 || e.shiftKey) {
+      e.preventDefault();
+      open(el.dataset, e.shiftKey ? beside() : 'background');
+    } else if (S.tabs && !S.recoveryDrafts.has(pid) && findProject(pid)?.questions.length) {
+      e.preventDefault();
+      const selected = S.tabs.active.pid === pid ? S.tabs.active : S.tabs.items.find(t => t.pid === pid);
+      open(qid || !selected ? el.dataset : selected, 'here');
+    }
+  }
+  document.addEventListener('click', followLink, true);
+  document.addEventListener('auxclick', followLink, true);
+  document.addEventListener('click', e => {
+    if (e.target.closest('.first-doc-add')) picker(false);
+  });
+  return { mount, pause, reconcile, open, close, pick, place, remove, visible, split };
 })();

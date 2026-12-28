@@ -467,23 +467,85 @@ test('지원서 끌기는 다른 지원서의 같은 번호, 같은 지원서의
   assert.equal(pick({ id: 'B', questions: [] }, current, 1, [current]), undefined);
 });
 
-test('새 문항은 지정한 쪽만 교체하며 화면 밖의 세 번째 탭을 남기지 않는다', () => {
+test('백그라운드 탭은 선택을 유지하고 같은 문항은 중복 없이 열린 탭으로 이동한다', () => {
   const { run } = page();
-  const { place } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const { place, visible } = run(script('workspace-tabs') + '\nWorkspaceTabs');
   const a = { pid: 'A', qid: 'q1' }, b = { pid: 'A', qid: 'q2' }, c = { pid: 'B', qid: 'q1' };
-  const items = [a];
-  assert.equal(place(items, a, b, 0), b);
-  assert.deepEqual(items, [b, a]);
-  place(items, b, c, 1);
-  assert.deepEqual(items, [b, c]);
-  place(items, b, a);
-  assert.deepEqual(items, [a, c]);
-  assert.equal(place(items, c, { ...a }), a);
-  assert.deepEqual(items, [a, c]);
-  place(items, c, c, 0);
-  assert.deepEqual(items, [c, a]);
-  place(items, a, b, 0);
-  assert.deepEqual(items, [b, a]);
+  const state = { items: [a], active: a, pair: [] };
+  for (const t of [b, c, { ...a }, { ...b }]) place(state, t, 'background');
+  assert.deepEqual(state.items, [a, b, c]);
+  assert.deepEqual([...visible(state)], [a]);
+  place(state, { ...b }, 'here');
+  assert.equal(state.active, b);
+  assert.deepEqual([...visible(state)], [b]);
+  const d = { pid: 'A', qid: 'q3' };
+  place(state, d, 'here');
+  assert.deepEqual(state.items, [a, d, c]);
+  assert.equal(state.active, d);
+});
+
+test('분할은 최대 두 문항이며 다른 탭을 거쳐도 좌우 순서와 나머지 탭을 유지한다', () => {
+  const { run } = page();
+  const { place, visible, remove } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const [a, b, c, d] = ['1', '2', '3', '4'].map(qid => ({ pid: 'A', qid }));
+  const state = { items: [a], active: a, pair: [] };
+  const panes = (...tabs) => assert.deepEqual([...visible(state)], tabs);
+  place(state, b, 0);
+  panes(b, a);
+  place(state, c, 'new');
+  panes(c);
+  place(state, { ...a }, 'new');
+  panes(b, a);
+  place(state, b, 1);
+  panes(a, b);
+  place(state, d, 1);
+  panes(a, d);
+  assert.deepEqual(state.items, [a, b, c, d]);
+  place(state, c, 'new');
+  remove(state, b);
+  panes(c);
+  place(state, d, 'new');
+  panes(a, d);
+  remove(state, d);
+  panes(a);
+  assert.deepEqual(state.items, [a, c]);
+});
+
+test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작하고 선택한 구간을 복원한다', () => {
+  const { ctx, run } = page();
+  ctx.InputEvent = class { constructor(type, init) { this.type = type; Object.assign(this, init); } };
+  const editors = run(script('answer-history') + '\ntabEditors');
+  function field() {
+    const handlers = {};
+    const ed = {
+      value: '처음', selectionStart: 0, selectionEnd: 2, selectionDirection: 'backward', scrollTop: 27,
+      addEventListener(type, fn) { handlers[type] = fn; },
+      dispatchEvent(e) { handlers[e.type](e); },
+      setSelectionRange(a, b, dir) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = dir; },
+      write(text) {
+        handlers.beforeinput({ inputType: 'insertText' });
+        this.value = text;
+        this.setSelectionRange(text.length, text.length, 'none');
+        handlers.input({ inputType: 'insertText' });
+      },
+      key(key) { handlers.keydown({ key, ctrlKey: true, preventDefault: noop }); },
+    };
+    ctx.bindAnswerHistory(ed);
+    editors.add(ed);
+    return ed;
+  }
+  const a = field(), b = field();
+  a.write('하'); a.write('하나'); b.write('둘');
+  a.key('z');
+  assert.equal(a.value, '처음');
+  assert.deepEqual([a.selectionStart, a.selectionEnd, a.selectionDirection], [0, 2, 'backward']);
+  assert.equal(b.value, '둘');
+  a.key('y');
+  assert.equal(a.value, '하나');
+  b.key('z');
+  b.write('새 답변');
+  b.key('y');
+  assert.equal(b.value, '새 답변');
 });
 
 test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {

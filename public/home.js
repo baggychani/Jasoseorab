@@ -67,7 +67,7 @@ const { renderHome, renderNav, HomeUndo } = (() => {
       <div class="nav-projects">
         ${ps.map((p) => {
           const dd = p.status === 'writing' ? dday(p.deadline) : null;
-          return `<div class="nav-project-row"><a href="#/p/${p.id}" draggable="true" data-pid="${p.id}" ${S.current?.qid ? 'title="끌어서 열기 (Shift+클릭)"' : ''} class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
+          return `<div class="nav-project-row"><a href="#/p/${p.id}" draggable="true" data-pid="${p.id}" ${S.current?.qid ? 'title="Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할"' : ''} class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
             <span class="np-name">${p.pinned ? PIN_SVG : ''}${esc(p.name)}</span>
             ${dd ? `<span class="dd ${dd.cls}">${dd.label}</span>` : statusPill(p.status, 'np-st')}
           </a>

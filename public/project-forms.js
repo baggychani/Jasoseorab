@@ -312,7 +312,6 @@ const ProjectForms = (() => {
       markDirty(p);
       if (S.tabs) {
         WorkspaceTabs.open({ pid: p.id, qid: q.id });
-        renderProject();
       } else location.hash = `#/p/${p.id}/${q.id}`;
       setTimeout(() => {
         if (curProject() === p && !$('#modal-root').children.length && location.hash === `#/p/${p.id}/${q.id}`) {

@@ -548,6 +548,15 @@ test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작�
   assert.equal(b.value, '새 답변');
 });
 
+test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 함께 찾는다', () => {
+  const { run } = page();
+  const { matchesQuestion } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const words = ['세종학당', '2025', '2번'];
+  assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2025', 2), true);
+  assert.equal(matchesQuestion(words, '세종학당재단 12번 지원 동기 2025', 12), false);
+  assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2026', 2), false);
+});
+
 test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {
   const { S, run } = page();
   const { reconcile } = run(script('workspace-tabs') + '\nWorkspaceTabs');

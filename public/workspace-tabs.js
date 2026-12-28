@@ -315,16 +315,15 @@ const WorkspaceTabs = (() => {
     }
   }
 
-  function describe(t) {
+  function describe(t, detail = '') {
     const p = findProject(t.pid), q = question(t);
-    return [p.name, p.questions.indexOf(q) + 1 + '번', q.title].join(' ');
+    return [p.name, detail, p.questions.indexOf(q) + 1 + '번', q.title].filter(Boolean).join(' ');
   }
 
   // 같은 이름의 지원서만 연도 또는 순번으로 구별한다. 문항 번호는 폭이 좁아져도 남긴다.
   function suffix(p, projects) {
     const group = projects.filter(other => other.name === p.name);
     if (group.length < 2) return '';
-    const year = item => item.deadline?.slice(0, 4) || (item.createdAt && String(new Date(item.createdAt).getFullYear()));
     const y = year(p);
     if (/^\d{4}$/.test(y) && group.filter(item => year(item) === y).length === 1) return '’' + y.slice(-2);
     group.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
@@ -349,7 +348,7 @@ const WorkspaceTabs = (() => {
     const list = $('.doc-list', bar);
     const projects = [...new Set(items.map(t => findProject(t.pid)))];
     const buttons = items.map(t => {
-      const p = findProject(t.pid), title = describe(t);
+      const p = findProject(t.pid), detail = suffix(p, projects), title = describe(t, detail);
       const current = t === active, paired = pair.includes(t);
       const group = document.createElement('div');
       group.className = 'doc-tab' + (current ? ' active' : '') + (paired ? ' paired' : '');
@@ -361,7 +360,7 @@ const WorkspaceTabs = (() => {
       name.setAttribute('aria-pressed', String(current));
       name.setAttribute('aria-label', title);
       name.title = title;
-      name.innerHTML = '<span>' + esc(p.name) + '</span><b>' + suffix(p, projects) + ' ' + (p.questions.indexOf(question(t)) + 1) + '번</b>';
+      name.innerHTML = '<span>' + esc(p.name) + '</span><b>' + detail + ' ' + (p.questions.indexOf(question(t)) + 1) + '번</b>';
       name.onclick = e => open(t, e.shiftKey && !current ? beside() : 'new');
       name.onauxclick = e => { if (e.button === 1) close(t); };
       group.append(name);
@@ -392,10 +391,24 @@ const WorkspaceTabs = (() => {
     if (!split(S.tabs)) watchHeadH();
   }
 
+  function year(p) {
+    return p.deadline?.slice(0, 4) || (p.createdAt && String(new Date(p.createdAt).getFullYear()));
+  }
+
+  function matchesQuestion(words, text, num) {
+    return words.every(w => /^\d+번$/.test(w) ? w === num + '번' : text.includes(w));
+  }
+
   function picker(onlyOpen) {
     const opened = S.tabs?.items || [S.current];
     const projects = [curProject(), ...S.projects.filter(p => p !== curProject())];
     const choices = onlyOpen ? opened : projects.flatMap(p => p.questions.map(q => ({ pid: p.id, qid: q.id })));
+    const details = new Map(projects.map(p => [p, suffix(p, projects)]));
+    const rows = choices.map(t => {
+      const p = findProject(t.pid), q = question(t);
+      const text = [describe(t, details.get(p)), year(p)].join(' ').toLowerCase();
+      return { t, p, q, text, num: p.questions.indexOf(q) + 1 };
+    });
     const heading = onlyOpen ? '열린 탭' : '새 탭으로 열기';
     openModal('<div class="modal-head"><h3>' + heading + '</h3><button type="button" class="icon-btn" data-act="modal-close" aria-label="닫기">×</button></div>' +
       '<input class="doc-filter" type="search" aria-label="지원서 또는 문항 찾기" placeholder="지원서 또는 문항 찾기">' +
@@ -403,17 +416,15 @@ const WorkspaceTabs = (() => {
     const filter = $('.doc-filter'), list = $('.doc-choices');
     function fill() {
       const words = filter.value.toLowerCase().trim().split(/\s+/);
-      const matches = choices.filter(t => words.every(w => describe(t).toLowerCase().includes(w)));
-      list.innerHTML = matches.map(t => {
-        const p = findProject(t.pid), q = question(t);
-        const num = p.questions.indexOf(q) + 1;
+      const matches = rows.filter(row => matchesQuestion(words, row.text, row.num));
+      list.innerHTML = matches.map(({ t, p, q, num }) => {
         const mark = same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
-        return '<button type="button"><span>' + esc(p.name) + ' ' + suffix(p, projects) + '</span><strong>' + num + '번 ' + esc(q.title || '제목 없음') + '</strong><small>' + mark + '</small></button>';
+        return '<button type="button"><span>' + esc(p.name) + ' ' + details.get(p) + '</span><strong>' + num + '번 ' + esc(q.title || '제목 없음') + '</strong><small>' + mark + '</small></button>';
       }).join('') || '<p class="muted">일치하는 문항이 없습니다.</p>';
       list.scrollTop = 0;
       for (const [i, btn] of $$('button', list).entries()) btn.onclick = e => {
         closeModal();
-        open(matches[i], e.shiftKey ? beside() : 'new');
+        open(matches[i].t, e.shiftKey ? beside() : 'new');
       };
     }
     filter.oninput = fill;
@@ -539,5 +550,5 @@ const WorkspaceTabs = (() => {
   document.addEventListener('click', e => {
     if (e.target.closest('.first-doc-add')) picker(false);
   });
-  return { mount, pause, reconcile, open, close, pick, place, remove, visible, split };
+  return { mount, pause, reconcile, open, close, pick, place, remove, visible, split, matchesQuestion };
 })();

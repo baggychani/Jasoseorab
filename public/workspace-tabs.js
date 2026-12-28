@@ -316,11 +316,12 @@ const WorkspaceTabs = (() => {
     if (split(S.tabs)) {
       const workspace = document.createElement('div');
       workspace.className = 'tabbed';
-      workspace.innerHTML = '<div class="tab-desk"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div></div>';
+      workspace.innerHTML = '<div class="tab-desk"><div class="tab-seam"><div class="tab-divider" role="separator" aria-label="왼쪽 편집기 너비" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 반반"></div>' +
+        '<button class="tab-swap" title="좌우 자리 바꾸기 · 끌면 너비 조절" aria-label="좌우 자리 바꾸기">' + swapIcon + '</button></div></div>';
       workspace.append($('.rz[data-rz="side"]'), $('#side'));
       $('#main').replaceChildren(workspace);
       const desk = $('.tab-desk');
-      bindDivider($('.tab-divider'));
+      bindDivider($('.tab-seam'));
       for (const [i, t] of S.tabs.pair.entries()) {
         if (t !== active) {
           const template = document.createElement('template');
@@ -397,6 +398,7 @@ const WorkspaceTabs = (() => {
 
   const halves = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M10 3v14"/></svg>';
   const merge = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M4 10h4l-2-2m0 4 2-2m8 0h-4l2 2m0-4-2 2"/></svg>';
+  const swapIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h10l-2.5-2.5M13 10.5H3l2.5 2.5"/></svg>';
   function drawBar() {
     const { items, active, pair } = S.tabs;
     let bar = $('.doc-bar');
@@ -508,23 +510,57 @@ const WorkspaceTabs = (() => {
     scheduleMarks();
   }
 
-  function bindDivider(bar) {
-    bar.onpointerdown = e => {
+  // 두 칸은 저마다 쓰던 너비를 그대로 가지고 자리만 바꾼다. 입력칸을 새로 만들지 않아 되돌리기 기록도 남는다.
+  function swap() {
+    const { pair, active, share } = S.tabs;
+    const focused = document.activeElement === active.ed;
+    const before = pair.map(t => t.pane.getBoundingClientRect().left);
+    remember();
+    $('.tab-desk').prepend(pair[1].pane);
+    $('.tab-desk').append(pair[0].pane);
+    pair.reverse();
+    setShare(100 - share);
+    for (const t of pair) restore(t, focused && t === active);
+    persist();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const [i, t] of [...pair].reverse().entries()) {
+      const moved = before[i] - t.pane.getBoundingClientRect().left;
+      t.pane.animate({ transform: [`translateX(${moved}px)`, 'none'] }, { duration: 240, easing: 'cubic-bezier(.25,.8,.3,1)' });
+    }
+  }
+
+  // 갤럭시 분할 화면처럼 가운데 손잡이 하나로 끌면 너비를 조절하고 누르면 자리를 바꾼다.
+  function bindDivider(seam) {
+    const bar = $('.tab-divider', seam), button = $('.tab-swap', seam);
+    let from = {};
+    seam.onpointerdown = e => {
       if (e.button !== 0) return;
       e.preventDefault();
-      bar.setPointerCapture(e.pointerId);
-      bar.classList.add('active');
+      seam.setPointerCapture(e.pointerId);
+      from = { x: e.clientX, button: button.contains(e.target), dragged: false };
     };
-    bar.onpointermove = e => {
-      if (!bar.hasPointerCapture(e.pointerId)) return;
-      const rect = bar.parentElement.getBoundingClientRect();
+    seam.onpointermove = e => {
+      if (!seam.hasPointerCapture(e.pointerId)) return;
+      if (!from.dragged && Math.abs(e.clientX - from.x) < 4) return;
+      from.dragged = true;
+      bar.classList.add('active');
+      const rect = $('.tab-desk').getBoundingClientRect();
       setShare(100 * (e.clientX - rect.left) / rect.width);
     };
-    bar.onlostpointercapture = () => {
+    seam.onpointerup = () => {
+      if (from.button && !from.dragged) swap();
+    };
+    seam.onlostpointercapture = () => {
       bar.classList.remove('active');
       persist();
     };
-    bar.ondblclick = () => { setShare(50); persist(); };
+    // 마우스는 위에서 끌기와 구분해 처리한다. 키보드로 누른 때만 여기서 바꾼다.
+    button.onclick = e => { if (!e.detail) swap(); };
+    seam.ondblclick = () => {
+      if (from.button) return;
+      setShare(50);
+      persist();
+    };
     bar.onkeydown = e => {
       if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
       e.preventDefault();

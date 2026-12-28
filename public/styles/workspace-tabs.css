@@ -90,10 +90,17 @@ body.focus .tab-strip { display: none; }
 .tab-strip .qn { margin: 0; font-size: 12px; font-weight: 500; }
 .tab-strip .qitem:not(.active) .qn { background: transparent; }
 .tab-strip :is(.add-q, .qitem):hover { background: var(--sunken); }
-.tab-divider { align-self: stretch; position: relative; z-index: 2; width: 10px; margin-left: -5px; cursor: col-resize; outline: 0; touch-action: none; }
+.tab-seam { position: relative; z-index: 2; width: 10px; margin-left: -5px; cursor: col-resize; touch-action: none; }
+.tab-divider { height: 100%; outline: 0; }
 .tab-divider::before { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border-strong); }
-.tab-divider::after { content: ""; position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 4px; height: 28px; background: var(--border-strong); border-radius: 4px; }
-.tab-divider:is(:hover, :focus-visible, .active)::after { background: var(--accent); }
+.tab-seam:hover .tab-divider::before, .tab-divider:is(:focus-visible, .active)::before { background: var(--accent); }
+.tab-swap {
+  position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 24px; height: 36px; padding: 0; cursor: pointer;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
+}
+.tab-swap:is(:hover, :focus-visible), .tab-divider.active + .tab-swap { color: var(--accent); border-color: var(--accent); }
+.tab-divider.active + .tab-swap { cursor: col-resize; }
 
 .tab-pane .proj { height: auto; min-height: 0; flex: 1; overflow: auto; }
 .tab-pane .proj-body { grid-template-columns: minmax(0, 1fr); min-height: 360px; }
@@ -128,8 +135,8 @@ body.focus .tab-strip { display: none; }
 }
 @media (max-width: 620px) {
   .tabbed .tab-desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-  .tabbed .tab-divider { display: none; }
-  .tab-pane + .tab-divider + .tab-pane { border-top: 1px solid var(--border-strong); }
+  .tabbed .tab-seam { display: none; }
+  .tab-pane + .tab-seam + .tab-pane { border-top: 1px solid var(--border-strong); }
   :is(.editor, .tab-desk)[data-drop]::after { inset: 3px 3px 50%; }
   :is(.editor, .tab-desk)[data-drop="1"]::after { inset: 50% 3px 3px; }
   .doc-bar + .proj .ph-title { flex-basis: 100%; }

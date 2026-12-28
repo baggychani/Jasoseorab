@@ -307,10 +307,10 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
   function renderArchive() {
     const projects = S.projects.filter(p => p.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
     $('#main').innerHTML = `
-      <div class="page archive">
+      <div class="page archive${projects.length ? '' : ' is-empty'}">
         <header class="page-head">
           <div><h1>보관함 <span class="count">${projects.length}</span></h1>
-            <p class="muted">보관한 지원서는 여기서 열어 볼 수 있어요. 보관을 해제하면 홈에 다시 나타납니다.</p>
+            ${projects.length ? '<p class="muted">보관한 지원서는 여기서 열어 볼 수 있어요. 보관을 해제하면 홈에 다시 나타납니다.</p>' : ''}
           </div>
         </header>
         ${projects.length ? `
@@ -319,11 +319,9 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
             <span class="muted small" role="status"></span>
           </div>
           <ul class="archive-list"></ul>` : `
-          <section class="hero-empty">${archiveIcon}
-            <h2 class="es-h">보관한 지원서가 없어요</h2>
-            <p>지원서 이름을 우클릭하거나 홈 카드의 ··· 메뉴에서 ‘보관’을 선택하세요.</p>
-            <a class="btn" href="#/">홈으로</a>
-          </section>`}
+          <div class="archive-placeholder">
+            <div class="archive-empty">${archiveIcon}<p>보관한 지원서가 없어요.</p></div>
+          </div>`}
       </div>`;
     if (!projects.length) { S.archiveQuery = ''; return; }
     const input = $('#archive-search');

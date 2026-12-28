@@ -35,7 +35,7 @@ test('작업 창은 문항의 순서, 선택, 분할과 위치만 남기고 편�
   assert.equal(result.pair[1], result.active);
   assert.deepEqual({ ...result.active.pos }, pos);
   assert.equal(result.share, 56);
-  assert.equal(result.collapsed, false);
+  assert.equal(result.collapsed, undefined);
   assert.equal(result.inEditor, true);
 });
 
@@ -54,7 +54,23 @@ test('분할을 잠시 떠나도 쌍을 기억하며 다른 폴더의 창은 복
   assert.equal(result.inEditor, false);
   assert.equal(result.pair.length, 2);
   assert.ok(!result.pair.includes(result.active));
-  assert.equal(result.collapsed, true);
+  assert.equal(result.collapsed, undefined);
+});
+
+test('이전 버전이 저장한 분할 편집의 패널 열림 상태는 새 창에 전달하지 않는다', () => {
+  const { save, load, local, state } = session();
+  for (const inEditor of [true, false]) {
+    state.collapsed = false;
+    save(state, inEditor);
+    const [key, raw] = [...local][0];
+    assert.ok(!('collapsed' in JSON.parse(raw)));
+    local.set(key, JSON.stringify({ ...JSON.parse(raw), collapsed: false }));
+    const result = load();
+    assert.equal(result.collapsed, undefined);
+    assert.equal(result.pair.length, 2);
+    assert.equal(result.share, 56);
+    assert.equal(result.inEditor, inEditor);
+  }
 });
 
 test('삭제, 임시본 확인, 중복 탭을 처리하고 선택한 문항이 사라지면 반대쪽을 연다', () => {

@@ -180,7 +180,12 @@ const S = {
   fileCount: {}, // 지원서 id → 넣어 둔 파일 수 (파일 탭 숫자)
   dataDir: '',
   listFolderId: '',
-  prefs: Object.assign({ font: 'sans', size: 17, lastQ: {}, tab: 'memo', theme: 'light', layout: {}, navHidden: true, sideHidden: true }, store.get('prefs', {})),
+  prefs: {
+    font: 'sans', size: 17, lastQ: {}, tab: 'memo', theme: 'light', layout: {},
+    ...store.get('prefs', {}),
+    // 구버전에서 접힘 상태를 저장했어도 새 창은 왼쪽 메뉴만 펼친다.
+    navHidden: false, sideHidden: true,
+  },
 };
 
 function applyTheme() {
@@ -188,8 +193,10 @@ function applyTheme() {
 }
 applyTheme();
 
-// 탭을 열며 접은 패널은 이번에만, 글꼴과 마지막 작성 문항은 평소처럼 저장한다.
-function savePrefs() { store.set('prefs', S.tabs ? { ...S.prefs, ...S.tabs.before } : S.prefs); }
+function savePrefs() {
+  const { navHidden, sideHidden, ...prefs } = S.prefs;
+  store.set('prefs', prefs);
+}
 
 // ---------- 패널 너비 · 접기 ----------
 // 왼쪽 메뉴(nav), 문항 목록(ql), 오른쪽 패널(side). 너비는 prefs.layout에 저장, 비어 있으면 기본값.

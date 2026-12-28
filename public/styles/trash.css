@@ -1,28 +1,26 @@
-/* 휴지통은 목록과 읽기 전용 미리보기의 스크롤을 분리한다. */
-#main[data-view="trash"] { container-type: inline-size; scrollbar-gutter: auto; }
-.page.trash {
+/* 보관함이 비었을 때는 휴지통과 제목, 아이콘, 안내 문구의 위치를 맞춘다. */
+#main:is([data-view="trash"], [data-view="archive"]) { container-type: inline-size; scrollbar-gutter: auto; }
+.page.trash, .page.archive.is-empty {
   display: flex; flex-direction: column; max-width: 1740px; height: 100%; min-height: 500px;
   padding: var(--page-inset) clamp(20px, 3vw, 52px);
 }
-.trash .page-head { align-items: center; flex-direction: row; margin-bottom: 22px; flex-wrap: wrap; }
-.trash .page-head h1 { margin: 0; }
+:is(.trash, .archive.is-empty) .page-head { align-items: center; flex-direction: row; min-height: 35px; margin-bottom: 22px; flex-wrap: wrap; }
+:is(.trash, .archive.is-empty) .page-head h1 { margin: 0; }
 .trash-set { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
 .trash-set select { width: auto; height: 35px; padding: 0 10px; }
 .trash-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(400px, 1.1fr) minmax(0, 1fr); gap: clamp(14px, 1.6vw, 28px); }
 .trash-items { min-width: 0; }
-#trash-list {
-  flex: 1; overflow: auto; min-height: 0; padding: 10px 10px 24px;
-  isolation: isolate; overscroll-behavior: contain;
-}
+#trash-list, .archive-placeholder { flex: 1; min-height: 0; padding: 10px 10px 24px; overflow: auto; }
+#trash-list { isolation: isolate; overscroll-behavior: contain; }
 .trash-error { text-align: center; margin: 32px auto; font-size: 13px; color: var(--text-2); }
 /* 비었을 때는 고르거나 미리 볼 것이 없으니 안내만 남긴다. */
 .trash.is-empty .trash-columns { display: flex; }
 .trash.is-empty .trash-items { flex: 1; border: 0; background: none; }
-.trash.is-empty #trash-list { display: grid; place-items: center; background: none; }
+.trash.is-empty #trash-list, .archive-placeholder { display: grid; place-items: center; background: none; }
 .trash.is-empty :is(.trash-bulk, #trash-preview, .page-head .hold-delete) { display: none; }
-.trash-none { padding-bottom: 9vh; text-align: center; }
-.trash-none img { display: block; margin: 0 auto 14px; }
-.trash-none p { margin: 0; font-size: 15px; color: var(--text-2); }
+.trash-none, .archive-empty { padding-bottom: 9vh; text-align: center; }
+.trash-none img, .archive-empty .nav-icon { display: block; width: 84px; height: 84px; margin: 0 auto 14px; }
+.trash-none p, .archive-empty p { margin: 0; font-size: 15px; color: var(--text-2); }
 .trash-loading {
   height: 100%; min-height: 150px; opacity: .55; animation: late-in .2s backwards;
   background: linear-gradient(var(--border), var(--border)) 0 10px / 46% 10px,
@@ -150,22 +148,29 @@
 .tr-media-foot .ni { height: 15px; width: 15px; }
 .tr-unsupported { text-align: center; border-radius: 9px; }
 
+@media (max-width: 820px) {
+  #app:not(:has(> .doc-bar)):has(> #main > .page.is-empty) {
+    height: 100dvh; grid-template-rows: auto minmax(0, 1fr);
+  }
+}
 @container (max-width: 930px) {
-  .page.trash { padding: var(--page-inset) 16px; }
-  .trash .page-head { gap: 12px; margin-bottom: 16px; }
+  .page.trash, .page.archive.is-empty { padding: var(--page-inset) 16px; }
+  :is(.trash, .archive.is-empty) .page-head { gap: 12px; margin-bottom: 16px; }
   .trash-bulk { gap: 6px; }
   .tr-document { padding: 16px; }
 }
 @container (max-width: 780px) {
-  .page.trash { height: auto; min-height: 0; }
+  .page.trash:not(.is-empty) { height: auto; min-height: 0; }
+  .page.is-empty { min-height: min(420px, 55dvh); }
+  .trash.is-empty .trash-items { max-height: none; }
   .trash-columns { grid-template-columns: minmax(0, 1fr); }
   .trash-items { max-height: 48dvh; }
   #trash-preview { height: max(440px, 64dvh); }
 }
 @container (max-width: 460px) {
-  .page.trash { padding: 28px 12px; }
-  .trash .page-head h1 { font-size: 22px; }
-  .trash .page-head { gap: 8px; }
+  .page.trash, .page.archive.is-empty { padding: 28px 12px; }
+  :is(.trash, .archive.is-empty) .page-head h1 { font-size: 22px; }
+  :is(.trash, .archive.is-empty) .page-head { gap: 8px; }
   .trash-set { gap: 5px; font-size: 12px; }
   .trash-set select { padding: 0 4px; }
   .trash .page-head .hold-delete { font-size: 12px; }
@@ -179,7 +184,7 @@
   .tr-media { flex-basis: 300px; min-height: 300px; }
 }
 @container (max-width: 350px) {
-  .trash .page-head h1 { font-size: 20px; }
+  :is(.trash, .archive.is-empty) .page-head h1 { font-size: 20px; }
   .trash .page-head .grow { display: none; }
   .trash-set span { position: absolute; clip-path: inset(50%); }
 }

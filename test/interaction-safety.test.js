@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const noop = () => {};
 const script = name => fs.readFileSync(require.resolve('../public/' + name + '.js'), 'utf8');
 
-function page(writing = {}) {
+function page(writing = {}, localStorage) {
   const nodes = {}, events = {};
   const root = nodes['#modal-root'] = { children: [] };
   const document = {
@@ -20,7 +20,7 @@ function page(writing = {}) {
   nodes['#app'] = {};
   nodes['#toast'] = {};
   const ctx = vm.createContext({
-    document, window: { addEventListener: document.addEventListener, innerWidth: 1200 }, navigator: {},
+    document, window: { addEventListener: document.addEventListener, innerWidth: 1200 }, navigator: {}, localStorage,
     JasoWriting: writing, NAV_I: {}, requestAnimationFrame: noop, setTimeout: noop, clearTimeout: noop,
     structuredClone, deleteButton: () => '', markDirty: noop, saveNow: noop, location: { hash: '#/p/A/q' },
     FormData: class { get() { return null; } },
@@ -31,6 +31,32 @@ function page(writing = {}) {
   const emit = (k, e) => events[k].forEach(fn => fn(e));
   return { ctx, run, nodes, root, S, actions, emit };
 }
+
+test('새 창은 이전 접힘 설정과 무관하게 왼쪽 메뉴만 펼치고 너비와 도구 선택은 복원한다', () => {
+  let prefs = { navHidden: true, sideHidden: false, layout: { nav: 252, side: 415 }, tab: 'hist', size: 20 };
+  const storage = {
+    getItem: key => key === 'prefs' ? JSON.stringify(prefs) : null,
+    setItem: (key, value) => { if (key === 'prefs') prefs = JSON.parse(value); },
+  };
+  for (const store of [undefined, storage]) {
+    const { S } = page({}, store);
+    assert.equal(S.prefs.navHidden, false);
+    assert.equal(S.prefs.sideHidden, true);
+  }
+  const { S, ctx } = page({}, storage);
+  assert.equal(S.prefs.tab, 'hist');
+  assert.equal(S.prefs.size, 20);
+  Object.assign(S.prefs, { navHidden: true, sideHidden: false });
+  ctx.savePrefs();
+  assert.equal(S.prefs.navHidden, true);
+  assert.equal(S.prefs.sideHidden, false);
+  assert.ok(!('navHidden' in prefs) && !('sideHidden' in prefs));
+  const next = page({}, storage).S.prefs;
+  assert.equal(next.navHidden, false);
+  assert.equal(next.sideHidden, true);
+  assert.deepEqual({ ...next.layout }, { nav: 252, side: 415 });
+  assert.equal(next.tab, 'hist');
+});
 
 test('시작 중 자료 폴더가 바뀌면 복구를 멈추고 같은 폴더에서만 임시본을 읽는다', async () => {
   const { ctx, nodes, S } = page();
@@ -125,6 +151,17 @@ test('설정은 원래 지원서에만 저장한다. 순서 이동은 양식과 
   S.current.pid = 'A';
   save();
   assert.equal(p.name, 'edited');
+});
+
+test('빈 보관함에는 검색창과 홈 이동 버튼 없이 안내만 남긴다', () => {
+  const { run, nodes, S } = page();
+  run(script('home'));
+  nodes['#main'] = {};
+  S.archiveQuery = '이전 검색어';
+  run('renderArchive()');
+  assert.match(nodes['#main'].innerHTML, /보관한 지원서가 없어요/);
+  assert.doesNotMatch(nodes['#main'].innerHTML, /홈으로|archive-search|href="#\/"/);
+  assert.equal(S.archiveQuery, '');
 });
 
 test('목록에서 보관과 해제는 선택한 지원서에만 적용하고 편집기와 고정을 유지한다', async () => {

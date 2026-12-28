@@ -15,12 +15,11 @@ const WorkspaceSession = (() => {
     };
   }
 
-  function save({ items, active, pair, share, collapsed }, inEditor = true) {
+  function save({ items, active, pair, share }, inEditor = true) {
     if (!S.dataDir) return;
     const index = tab => items.indexOf(tab);
     store.set(key(), {
       version: 1, inEditor, active: index(active), pair: pair.map(index), share: ratio(share),
-      collapsed: inEditor && pair.includes(active) ? S.prefs.sideHidden : collapsed,
       items: items.map(({ pid, qid, pos }) => ({ pid, qid, pos: position(pos) })),
     });
   }
@@ -48,8 +47,8 @@ const WorkspaceSession = (() => {
     const [left, right] = sides.map(i => slots.get(i));
     const pair = left && right && left !== right ? [left, right] : [];
     const active = slots.get(saved.active) || (sides.includes(saved.active) && (left || right)) || items[0];
-    const collapsed = typeof saved.collapsed === 'boolean' ? saved.collapsed : true;
-    return { items, active, pair, collapsed, share: ratio(saved.share), inEditor: saved.inEditor === true };
+    // 분할 편집의 오른쪽 패널을 펼쳤는지는 현재 창에서만 기억한다.
+    return { items, active, pair, share: ratio(saved.share), inEditor: saved.inEditor === true };
   }
 
   return { save, load };

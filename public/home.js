@@ -279,11 +279,10 @@ const { renderHome, renderNav, HomeUndo } = (() => {
       <div class="pc-top">
         ${statusPill(p.status)}
         ${dd ? `<span class="dd ${dd.cls}">${dd.label}</span>` : ''}
-        <span class="grow"></span>
         ${pinBtn(p)}
       </div>
-      <div class="pc-name">${esc(p.name)}</div>
-      <div class="pc-role">${esc(p.role) || '&nbsp;'}</div>
+      <div class="pc-name" title="${esc(p.name)}">${esc(p.name)}</div>
+      <div class="pc-role" title="${esc(p.role)}">${esc(p.role) || '&nbsp;'}</div>
       <div class="pc-foot">
         <span>${p.questions.length}문항</span>
         <span>${p.deadline ? fmtDeadline(p.deadline) + ' 마감' : fmtTime(p.updatedAt)}</span>

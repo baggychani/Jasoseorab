@@ -13,27 +13,36 @@
 #main:has(> .doc-bar) { --doc-h: 35px; }
 .doc-bar {
   display: flex; align-items: center; position: sticky; top: 0; z-index: 9;
-  height: var(--doc-h); padding-right: 4px; border-bottom: 1px solid var(--border);
-  background: var(--surface-2);
+  height: var(--doc-h); padding: 0 4px 0 5px; gap: 3px; border-bottom: 1px solid var(--border);
+  background: var(--sunken);
 }
 .doc-bar ~ :is(.proj, .tabbed) .first-doc-add { display: none; }
 .doc-bar + .proj, .doc-bar + .tabbed { height: calc(100% - var(--doc-h)); }
-.doc-list { position: relative; display: flex; min-width: 0; overflow: auto hidden; scrollbar-width: none; height: 100%; }
+.doc-list { position: relative; display: flex; padding-top: 4px; gap: 3px; min-width: 0; overflow: auto hidden; scrollbar-width: none; height: 100%; }
 .doc-tab {
   display: flex; align-items: center; flex: 1 1 196px; width: 196px; min-width: 158px;
-  padding-right: 4px; color: var(--text-2); border-right: 1px solid var(--border);
+  position: relative; padding-right: 4px; color: var(--muted); border-radius: 8px 8px 0 0;
 }
-.doc-tab.paired { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 -2px var(--accent); }
-.doc-tab.active { color: var(--accent); background: var(--surface); box-shadow: inset 0 2px var(--accent); }
-.doc-tab.active.paired { box-shadow: inset 0 2px var(--accent), inset 0 -2px var(--accent); }
+.doc-tab:not(:last-child, .active, .paired)::after {
+  content: ""; position: absolute; right: -2px; top: 6px; bottom: 9px; width: 1px; background: var(--border-strong);
+}
+.doc-tab:hover:not(.active, .paired) { background: var(--surface-2); }
+.doc-tab.paired { color: var(--accent); background: var(--accent-soft); }
+.doc-tab.active { color: var(--accent); background: var(--paper); box-shadow: 0 1px 4px #18274310; }
+.doc-tab.active::before {
+  content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 2px;
+  border-radius: 8px; background: var(--accent); pointer-events: none;
+}
 .doc-bar button {
   display: grid; place-items: center; flex: none; width: 24px; height: 24px; font-size: 17px;
-  border: 0; background: transparent; border-radius: 5px; padding: 0; color: var(--text-2); outline-offset: -2px;
+  border: 0; background: transparent; border-radius: 5px; padding: 0; color: var(--muted); outline-offset: -2px;
 }
 .doc-bar button[hidden] { display: none; }
-.doc-bar button:hover { background: var(--sunken); color: var(--accent); }
+.doc-bar :is(.active, .paired) button { color: var(--accent); }
+.doc-bar button:not(.doc-name):hover { background: var(--border); color: var(--text); }
+.doc-bar .doc-name:hover { color: var(--accent); }
 .doc-bar .doc-name {
-  display: flex; flex: 1; align-items: center; gap: 5px; height: 100%; min-width: 0;
+  display: flex; flex: 1; align-items: center; gap: 6px; height: 100%; min-width: 0;
   padding: 0 4px 0 10px; color: inherit; font-size: 13px; white-space: nowrap; cursor: grab;
 }
 .doc-bar .doc-name span { overflow: hidden; text-overflow: ellipsis; }
@@ -46,10 +55,11 @@
   display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; text-align: left; gap: 3px 8px;
   padding: 8px 10px; background: transparent; color: var(--text); border: 0; border-radius: 7px;
 }
+.doc-choices button + button { border-top: 1px solid var(--border); border-radius: 0; }
 .doc-choices button:is(:hover, :focus-visible) { background: var(--accent-soft); }
 .doc-choices span { color: var(--muted); font-size: 12px; }
-.doc-choices strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
-.doc-choices small { grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--accent); }
+.doc-choices strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.doc-choices small { font-weight: 600; grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--accent); }
 .doc-choices p { padding: 10px; }
 
 /* 각 탭은 일반 지원서 화면을 사용한다. 오른쪽 도구만 두 칸 밖에 둔다. */
@@ -61,10 +71,9 @@ body.focus .tabbed { grid-template-columns: minmax(0, 1fr); }
 .tab-desk { min-height: 0; display: grid; grid-template-columns: var(--left-share) 0 minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); container-type: inline-size; }
 .tab-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size; }
 .tab-strip {
-  display: flex; align-items: center; flex: none; height: 30px; padding: 2px 12px 0;
-  background: var(--bg);
+  display: flex; align-items: center; flex: none; height: 30px; padding: 3px 12px 0;
+  background: var(--paper);
 }
-.tab-pane.current .tab-strip { box-shadow: inset 0 2px var(--accent); }
 body.focus .tab-strip { display: none; }
 .tab-pane .tab-strip .qlist {
   position: relative; display: flex; flex-direction: row; align-items: center; gap: 1px;
@@ -75,19 +84,23 @@ body.focus .tab-strip { display: none; }
   display: grid; place-items: center; flex: none; margin: 0; padding: 0; min-width: 26px; min-height: 0;
   height: 26px; border-radius: 6px; font-size: 16px; outline-offset: -2px;
 }
-.tab-strip .qitem.active { background: transparent; box-shadow: none; }
+.tab-strip .qitem.active { background: transparent; }
+.tab-strip .qitem.active .qn { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.tab-pane.current .qitem.active .qn { background: var(--accent); color: var(--accent-text); }
 .tab-strip .qn { margin: 0; font-size: 12px; font-weight: 500; }
 .tab-strip .qitem:not(.active) .qn { background: transparent; }
 .tab-strip :is(.add-q, .qitem):hover { background: var(--sunken); }
 .tab-divider { align-self: stretch; position: relative; z-index: 2; width: 10px; margin-left: -5px; cursor: col-resize; outline: 0; touch-action: none; }
 .tab-divider::before { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border-strong); }
-.tab-divider::after { content: ""; position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 5px; height: 32px; background: var(--border-strong); border-radius: 4px; }
+.tab-divider::after { content: ""; position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 4px; height: 28px; background: var(--border-strong); border-radius: 4px; }
 .tab-divider:is(:hover, :focus-visible, .active)::after { background: var(--accent); }
 
 .tab-pane .proj { height: auto; min-height: 0; flex: 1; overflow: auto; }
 .tab-pane .proj-body { grid-template-columns: minmax(0, 1fr); min-height: 360px; }
 .tab-pane .proj-head { padding: 3px 16px 8px; gap: 4px 12px; }
-.tab-pane .ph-title { min-width: 110px; }
+.tab-pane .ph-title { min-width: min(120px, 100%); }
+.tab-pane .proj-head h1 { font-size: 19px; }
+.tab-pane .ph-actions { margin-left: -6px; }
 /* 한쪽에만 직종이 있으면 반대쪽에도 직종 한 줄 높이를 남긴다. */
 .tab-desk:has(.eyebrow:not(:empty)) .eyebrow:empty { height: 1lh; }
 .tab-pane .ph-actions .btn { padding: 4px 6px; }
@@ -99,7 +112,6 @@ body.focus .tab-strip { display: none; }
 .tab-pane .meter-sub { margin-top: 4px; }
 .tab-pane .meter-sub .dot { margin-inline: 4px; }
 .tab-pane .ed-foot { padding-top: 5px; gap: 3px; }
-.tab-pane .ed-foot .save-ind { min-width: 0; }
 .tab-pane .ed-tools { gap: 0; }
 .tab-pane .ed-tools .tool { padding: 3px 5px; }
 @container pane (max-width: 480px) {
@@ -107,7 +119,7 @@ body.focus .tab-strip { display: none; }
   .tab-strip { padding-inline: 6px; gap: 4px; }
   .tab-pane .ph-actions .btn { padding-inline: 4px; }
   .tab-pane .editor { padding: 10px; }
-  .tab-pane .proj-head { padding: 3px 10px 6px; }
+  .tab-pane .proj-head { padding-inline: 10px; }
 }
 @media (max-width: 1080px) {
   .doc-bar + .proj { height: auto; }

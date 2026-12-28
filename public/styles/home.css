@@ -1,6 +1,6 @@
 /* 홈: 왼쪽 지원서 카드 · 오른쪽 최근 작성 */
 .page.home { max-width: 1240px; }
-.home-welcome { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.home-welcome { display: flex; align-items: center; gap: 14px; min-width: 0; max-width: 100%; }
 .home-kongi {
   display: block;
   flex: none;
@@ -13,17 +13,17 @@
   user-select: none;
 }
 .home-kongi jaso-kongi, .home-kongi canvas { display: block; width: 100%; height: 100%; }
-.home .home-greeting { margin: 0; font: 600 26px/1.4 var(--display); color: var(--text); word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+.home .home-greeting { margin: 0; font: 600 28px/1.4 var(--display); letter-spacing: -.03em; color: var(--text); word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .home-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 0; font-size: 15px; color: var(--text-2); }
-.home-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: start; }
+.home-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 30px; align-items: start; }
 .home-layout > * { min-width: 0; }
-.home-layout > * > .sec-title { font-size: 14px; line-height: 21px; color: var(--text-2); }
 .home-recent { position: sticky; top: 20px; }
-.recent-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 16px; }
+.recent-card { background: var(--paper); box-shadow: var(--shadow); border-radius: var(--radius); padding: 6px 17px 12px; }
 .recent-list { list-style: none; margin: 0; padding: 0; }
-.recent-list a { display: flex; flex-direction: column; gap: 1px; padding: 7px 8px; margin: 0 -8px; border-radius: 7px; min-width: 0; }
-.recent-list a:hover { background: var(--sunken); }
-.recent-list .pl-main { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-list li + li { border-top: 1px solid var(--border); }
+.recent-list a { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; margin: 0 -8px; border-radius: 7px; min-width: 0; }
+.recent-list a:hover { background: var(--accent-soft); }
+.recent-list .pl-main { font-size: 14px; letter-spacing: -.026em; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-list .pl-sub { display: flex; gap: 8px; min-width: 0; }
 .rl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rl-time { flex: none; font-variant-numeric: tabular-nums; }
@@ -32,32 +32,61 @@
 .home-actions { display: flex; flex: none; gap: 8px; flex-wrap: wrap; }
 .home-actions svg { width: 17px; }
 
-.pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 14px; }
-.pcard { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); transition: border-color .12s, transform .12s; }
-.pcard:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-.pc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.pc-name { font-size: 16px; font-weight: 700; }
-.pc-role { font-size: 13px; color: var(--muted); }
-.pc-foot { display: flex; justify-content: space-between; margin-top: auto; padding-top: 10px; font-size: 12px; color: var(--muted); }
+/* 상태는 서류철 위 색인에, 남은 날짜는 제목과 같은 줄에 표시한다. */
+.pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 20px 16px; }
+.pcard {
+  position: relative; isolation: isolate; display: grid;
+  grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 26px auto auto 1fr;
+  min-height: 156px; padding: 0 18px 13px; border-radius: 10px; transition: transform .12s;
+}
+.pcard::before {
+  content: ""; position: absolute; inset: 25px 0 0; z-index: -1;
+  border: 1px solid var(--border); border-radius: 0 var(--radius) var(--radius) var(--radius);
+  background: var(--paper); box-shadow: var(--shadow); transition: border-color .12s, box-shadow .12s;
+}
+.pcard.pinned::before { border-color: color-mix(in srgb, var(--accent) 38%, var(--border)); }
+.pcard:hover { transform: translateY(-1px); }
+.pcard:hover::before { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 5px 16px #1e223912; }
+.pc-top { display: contents; }
+.pc-top .pstatus {
+  grid-area: 1 / 1 / 2 / -1; justify-self: start; min-width: 82px; padding: 0 20px 0 14px; margin-left: -18px;
+  font-size: 12px; font-weight: 650; border-radius: 9px 13px 0 0; box-shadow: none;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, calc(100% - 10px) 2px, calc(100% - 8px) 5px, 100% 100%, 0 100%);
+  background: color-mix(in srgb, currentColor 16%, var(--paper));
+}
+.pcard.pinned .pstatus { background: var(--accent); color: var(--accent-text); }
+.pc-top .dd { grid-area: 2 / 2; align-self: start; margin: 15px -3px 0 10px; border-radius: 6px; font-size: 12px; padding: 2px 8px; }
+.pc-top .pin-btn { grid-area: 1 / 1 / 2 / -1; justify-self: end; margin: 1px -12px 0 0; height: 22px; width: 25px; }
+.pc-name {
+  grid-area: 2 / 1; margin-top: 16px; font-size: 17px; line-height: 1.45; font-weight: 680; letter-spacing: -.027em;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.pc-role {
+  grid-area: 3 / 1 / 4 / -1; margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 20px;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.pc-foot {
+  grid-area: 4 / 1 / 5 / -1; align-self: end; display: flex; justify-content: space-between; gap: 4px;
+  margin-top: 14px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
 
-/* 고정 핀: 카드 오른쪽 위. 고정한 것은 늘 보이고, 아니면 올렸을 때만 */
-.pc-top { gap: 6px; }
 .pin-btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin: -4px -6px -4px 0; border: 0; border-radius: 7px; background: none; color: var(--muted); opacity: 0; transition: opacity .12s, background .12s; }
 .pin-btn:hover { background: var(--sunken); color: var(--text); }
-.pin-btn.on { opacity: 1; color: var(--accent); }
-.pcard:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; }
+.pin-btn.on { color: var(--accent); }
+.pcard .pin-btn.on, .pcard:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; }
 .pin-i { width: 15px; height: 15px; fill: currentColor; display: block; }
-.pcard.pinned { border-color: var(--accent-soft); }
 
 .hero-empty { text-align: center; padding: 36px 0 48px; margin-bottom: 32px; }
 .hero-empty p { color: var(--text-2); max-width: 460px; margin: 0 auto 20px; line-height: 1.65; text-wrap: balance; }
 
-.spec-home-t { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.spec-home-t { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text); }
 
 @media (min-width: 821px) {
   /* 콩이의 위아래 여백을 기존 인사말 여백과 공유한다. */
-  .page.home { padding-top: calc(var(--page-inset) - 16px); }
-  .home .page-head { align-items: center; margin-bottom: 14px; }
+  .page.home { padding-top: 20px; }
+  .home .page-head { align-items: center; margin-bottom: 20px; }
+  .home-actions .btn { height: 36px; }
   .home .page-head .btn { flex: none; }
 }
 
@@ -68,7 +97,11 @@
   .home-recent { position: static; }
 }
 
+@media (max-width: 820px) {
+  .home .home-greeting { font-size: 22px; }
+  .pcards { gap: 14px; }
+}
+
 @media (max-width: 480px) {
   .home-kongi { width: clamp(96px, 27vw, 120px); }
-  .home .home-greeting { font-size: 22px; }
 }

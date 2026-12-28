@@ -1,9 +1,10 @@
 /* 새 지원서는 페이지 전체가 한 장이다. 스크롤은 본문 하나에만 둔다. */
 #app:has(> #main[data-view="new"]) { display: block; height: 100dvh; }
 #app:has(> #main[data-view="new"]) > :is(#nav, .rz) { display: none; }
-#main[data-view="new"] { height: 100%; background: var(--surface); scroll-padding-bottom: 90px; }
+#main[data-view="new"] { height: 100%; background: var(--paper); scroll-padding-bottom: 90px; }
 .np { --ink: var(--accent); --soft: var(--accent-soft); }
 .np-bar {
+  background: var(--surface-2);
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
   gap: 18px; padding: 20px clamp(18px, 3.4vw, 72px); border-bottom: 1px solid var(--border);
 }
@@ -40,7 +41,7 @@
 .np input::placeholder, .np textarea::placeholder { color: var(--muted); font-weight: 400; }
 .np footer {
   display: flex; align-items: center; padding: 18px 0; border-top: 1px solid var(--border); margin-top: 16px;
-  position: sticky; z-index: 1; bottom: 0; background: var(--surface);
+  position: sticky; z-index: 1; bottom: 0; background: var(--paper);
 }
 .np footer .btn { height: 43px; gap: 12px; font-weight: 600; font-size: 15px; }
 .np footer .primary { margin-left: auto; padding: 0 22px; min-width: 108px; }

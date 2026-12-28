@@ -50,6 +50,8 @@ body.focus .tabbed { grid-template-columns: minmax(0, 1fr); }
 .tab-pane .proj-body { grid-template-columns: minmax(0, 1fr); min-height: 360px; }
 .tab-pane .proj-head { padding: 10px 16px; gap: 4px 12px; }
 .tab-pane .ph-title { min-width: 110px; }
+/* 한쪽에만 직종이 있으면 반대쪽에도 직종 한 줄 높이를 남긴다. */
+.tab-desk:has(.eyebrow:not(:empty)) .eyebrow:empty { height: 1lh; }
 .tab-pane .ph-actions .btn { padding: 4px 6px; }
 .tab-pane .editor { padding: 14px 16px 8px; }
 .tab-pane .answer-wrap { min-height: 140px; }

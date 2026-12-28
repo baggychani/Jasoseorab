@@ -424,6 +424,17 @@ test('저장하지 않은 설정을 유지하면 뒤로 가기와 새로고침�
   assert.match(ctx.modalDiscardMessage(), /저장하지 않고/);
 });
 
+test('지원서 제목 위 직종은 빈칸에 안내 문구를 넣지 않고 실제 값만 툴팁까지 표시한다', () => {
+  const { ctx } = page(require('../public/writing'));
+  const p = { id: 'A', name: '지원서', status: 'writing', questions: [] };
+  for (const role of [undefined, '', '  ']) {
+    assert.match(ctx.projectHtml({ ...p, role }), /class="eyebrow" title=""><\/div>/);
+  }
+  const role = '  교원 "한국어" & <교육>  ';
+  const text = '교원 &quot;한국어&quot; &amp; &lt;교육&gt;';
+  assert.ok(ctx.projectHtml({ ...p, role }).includes(`class="eyebrow" title="${text}">${text}</div>`));
+});
+
 test('각 문항 탭은 일반 편집 화면을 유지하고 오른쪽 도구만 별도로 공유한다', () => {
   const { ctx } = page(require('../public/writing'));
   const p = { id: 'A', name: '지원서', status: 'submitted', questions: ['1', '2'].map(id => ({

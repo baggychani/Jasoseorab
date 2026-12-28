@@ -492,12 +492,13 @@ function projectHtml(p, q, withSide = true) {
   const dd = p.status === 'writing' ? dday(p.deadline) : null;
   const submitted = isSubmitted(p);
   const draft = S.recoveryDrafts.has(p.id);
+  const role = esc(p.role).trim();
 
   return `
   <div class="proj" data-pid="${p.id}" data-qid="${q?.id || ''}">
     <header class="proj-head">
       <div class="ph-title">
-        <div class="eyebrow">${esc(p.role) || '지원 직종 미입력'}</div>
+        <div class="eyebrow" title="${role}">${role}</div>
         <h1 title="${esc(p.name)}">${esc(p.name)}</h1>
       </div>
       <div class="ph-meta" ${draft ? 'inert' : ''}>

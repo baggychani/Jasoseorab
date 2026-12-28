@@ -37,7 +37,9 @@ function openComparison(p, q, h) {
   const original = q.content;
   const session = JasoCompare.createSession(h.content, original);
   const readonly = isSubmitted(p);
-  const version = [fmtTime(h.t), SNAP_TYPE[h.type], h.type !== 'paste' && h.label].filter(Boolean).join(' · ');
+  const name = h.name ?? (h.type === 'manual' ? h.label : '');
+  const reason = !['manual', 'paste'].includes(h.type) && h.label;
+  const version = [name, fmtTime(h.t), SNAP_TYPE[h.type], reason].filter(Boolean).join(' · ');
   const amount = text => fmt(measure(text, q.limit)) + UNIT_LABEL[q.limit.unit];
   const icon = (action, name, label) => `<button class="icon-btn" data-cmp="${action}" title="${label}" aria-label="${label}">${toolIcon(name)}</button>`;
   openModal(`<div class="cmp-top">

@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { isSubmitted, moveComments } = require('./public/writing');
 const JasoDeadline = require('./public/deadline');
-const { readJSON, writeJSONAtomic, newId, safeId, httpError, stamp, createDailyBackup } = require('./data-files');
+const { readJSON, writeJSONAtomic, newId, safeId, ID_RE, httpError, stamp, createDailyBackup } = require('./data-files');
 
 const AUTO_SNAPSHOT_GAP_MS = 3 * 60 * 1000;
 
@@ -33,25 +33,92 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const out = [];
     for (const line of raw.split('\n')) {
       if (!line.trim()) continue;
-      try { out.push(JSON.parse(line)); } catch { /* 깨진 줄은 건너뜀 */ }
+      try {
+        const row = JSON.parse(line);
+        if (typeof row?.content === 'string') out.push(row);
+      } catch { /* 깨진 줄은 건너뜀 */ }
     }
     return out;
   }
 
-  async function fileMtime(file) {
-    try { return (await fsp.stat(file)).mtimeMs; } catch { return 0; }
+  // 예전 중복도 문항 안에서 본문 그대로 묶는다. 최초 ID에 표시를 연결하고
+  // 목록 순서와 시각은 마지막 기록을 따른다. 재전송 확인에는 모든 원본 ID가 필요하다.
+  async function historyIndex(pid, qid) {
+    const byContent = new Map(), ids = new Set();
+    for (const row of await readHistory(pid, qid)) {
+      const prev = byContent.get(row.content);
+      // ID가 누락되거나 다른 본문과 겹치는 옛 기록에도 고유하고 재현 가능한 주소를 준다.
+      const id = prev?.id || (typeof row.id === 'string' && ID_RE.test(row.id) && !ids.has(row.id)
+        ? row.id : 'legacy-' + crypto.createHash('sha256').update(JSON.stringify(row.content)).digest('hex').slice(0, 32));
+      if (row.id) ids.add(row.id);
+      ids.add(id);
+      const name = (row.type === 'manual' && row.label) || prev?.name || '';
+      byContent.delete(row.content);
+      byContent.set(row.content, { type: 'auto', ...row, id, name });
+    }
+    return { byContent, ids };
+  }
+
+  // 이름과 별표만 별도 파일에 보관한다. 본문·저장 시각·구버전의 추가 전용 기록은 건드리지 않는다.
+  const marksFile = (pid, qid) => path.join(dirs.history, safeId(pid), 'marks', safeId(qid) + '.json');
+
+  function markedEntry(row, marks) {
+    const mark = Object.hasOwn(marks, row.id) ? marks[row.id] : null;
+    const name = mark?.name ?? row.name;
+    return { ...row, name, starred: mark?.starred === true, label: row.type === 'manual' ? name : row.label };
+  }
+
+  async function listHistory(pid, qid) {
+    const { byContent } = await historyIndex(pid, qid);
+    const marks = await readJSON(marksFile(pid, qid), {});
+    return [...byContent.values()].reverse().map(row => markedEntry(row, marks));
+  }
+
+  async function saveMark(pid, qid, row, changes) {
+    const file = marksFile(pid, qid);
+    const marks = await readJSON(file, {});
+    const entry = markedEntry(row, marks);
+    const name = changes.name?.trim() ?? entry.name;
+    const starred = changes.starred ?? entry.starred;
+    if (name === entry.name && starred === entry.starred) return entry;
+    const next = { ...marks, [entry.id]: { name, starred } };
+    await writeJSONAtomic(file, next);
+    return markedEntry(row, next);
+  }
+
+  async function editHistory(pid, qid, id, changes) {
+    safeId(id);
+    if (!changes || typeof changes !== 'object' || !Object.keys(changes).length ||
+        Object.keys(changes).some(k => k !== 'name' && k !== 'starred') ||
+        ('name' in changes && (typeof changes.name !== 'string' || changes.name.length > 100)) ||
+        ('starred' in changes && typeof changes.starred !== 'boolean')) {
+      throw httpError(400, '버전 이름과 별표만 변경할 수 있습니다.');
+    }
+    const { byContent } = await historyIndex(pid, qid);
+    const row = [...byContent.values()].find(h => h.id === id);
+    if (!row) throw httpError(404, '없는 수정 기록입니다.');
+    return saveMark(pid, qid, row, changes);
+  }
+
+  async function historyStamp(file) {
+    try {
+      const { mtimeMs, size } = await fsp.stat(file);
+      return `${mtimeMs}:${size}`;
+    } catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw e;
+    }
   }
 
   // 다른 컴퓨터가 구글 드라이브로 기록을 추가했을 수 있으니, 파일이 바뀌었으면 캐시를 버림
-  async function lastSnap(pid, qid) {
+  async function snapshotState(pid, qid) {
     const key = `${pid}/${qid}`;
-    const mtime = await fileMtime(historyFile(pid, qid));
+    const stamp = await historyStamp(historyFile(pid, qid));
     const c = lastSnapCache.get(key);
-    if (c && c.mtime === mtime) return c.last;
-    const list = await readHistory(pid, qid);
-    const last = list.length ? list[list.length - 1] : null;
-    lastSnapCache.set(key, { last, mtime });
-    return last;
+    if (c && c.stamp === stamp) return c;
+    const state = { last: (await readHistory(pid, qid)).at(-1), stamp };
+    lastSnapCache.set(key, state);
+    return state;
   }
 
   // 이전 쓰기가 줄 중간에 끊겼어도 다음 기록이 깨진 줄에 붙지 않게 한다.
@@ -66,20 +133,22 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     } finally { await handle.close(); }
   }
 
-  async function appendSnap(pid, qid, snap) {
+  async function appendSnap(pid, qid, snap, index) {
+    const { byContent, ids } = index || await historyIndex(pid, qid);
+    if (byContent.has(snap.content) || (snap.id && ids.has(snap.id))) return null;
     const file = historyFile(pid, qid);
     await fsp.mkdir(path.dirname(file), { recursive: true });
     const entry = { id: newId(), t: Date.now(), type: 'auto', label: '', content: '', ...snap };
     await fsp.appendFile(file, (await endsMidLine(file) ? '\n' : '') + JSON.stringify(entry) + '\n', 'utf8');
-    lastSnapCache.set(`${pid}/${qid}`, { last: entry, mtime: await fileMtime(file) });
+    byContent.set(entry.content, entry);
+    ids.add(entry.id);
+    lastSnapCache.set(`${pid}/${qid}`, { last: entry, stamp: await historyStamp(file) });
     return entry;
   }
 
-  // 마지막 스냅샷과 내용이 다를 때만 기록
+  // 빈 문항을 처음 열 때는 기록하지 않는다. 이미 쓴 글을 비웠다면 그 상태도 복원할 수 있다.
   async function snapIfChanged(pid, qid, content, type, label) {
-    const last = await lastSnap(pid, qid);
-    if (last && last.content === content) return null;
-    if (!content.trim() && !last) return null;
+    if (!content.trim() && !(await snapshotState(pid, qid)).last) return null;
     return appendSnap(pid, qid, { type, label, content });
   }
 
@@ -98,11 +167,8 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const seen = new Map();
     for (const r of records) {
       if (!r.content.trim()) continue;
-      if (!seen.has(r.qid)) seen.set(r.qid, new Set((await readHistory(pid, r.qid)).map(h => h.id)));
-      const ids = seen.get(r.qid);
-      if (ids.has(r.id)) continue;
-      await appendSnap(pid, r.qid, { id: r.id, type: 'paste', label: '붙여넣기 직전', content: r.content });
-      ids.add(r.id);
+      if (!seen.has(r.qid)) seen.set(r.qid, await historyIndex(pid, r.qid));
+      await appendSnap(pid, r.qid, { id: r.id, type: 'paste', label: '붙여넣기 직전', content: r.content }, seen.get(r.qid));
     }
   }
 
@@ -300,9 +366,12 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
         await snapIfChanged(p.id, q.id, prevContent, 'guard', '대량 삭제 직전 자동 보관');
       }
 
-      const last = await lastSnap(p.id, q.id);
-      if (content.trim() && (!last || (last.content !== content && now - last.t >= AUTO_SNAPSHOT_GAP_MS))) {
-        await appendSnap(p.id, q.id, { type: 'auto', content });
+      const state = await snapshotState(p.id, q.id);
+      const { last } = state;
+      if (content.trim() && state.duplicate !== content &&
+          (!last || (last.content !== content && now - (last.t || 0) >= AUTO_SNAPSHOT_GAP_MS))) {
+        // 예전 글로 돌아온 뒤 다른 문항만 고칠 때 매번 이 문항의 전체 기록을 다시 읽지 않는다.
+        if (!await appendSnap(p.id, q.id, { type: 'auto', content })) state.duplicate = content;
       }
     }
 
@@ -374,18 +443,24 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     return next;
   }
 
-  function recordHistory(pid, qid, body) {
+  async function recordHistory(pid, qid, body) {
     const content = String(body.content ?? '');
     const type = ['manual', 'auto', 'restore'].includes(body.type) ? body.type : 'manual';
-    const label = String(body.label || '').slice(0, 100);
-    return type === 'manual'
-      ? appendSnap(pid, qid, { type, label, content })
-      : snapIfChanged(pid, qid, content, type, label);
+    const label = String(body.label || '').trim().slice(0, 100);
+    if (type !== 'manual') return { entry: await snapIfChanged(pid, qid, content, type, label) };
+    const index = await historyIndex(pid, qid);
+    const existing = index.byContent.get(content);
+    if (existing) {
+      // 이름 없는 Ctrl+S는 앞서 붙인 이름을 지우지 않는다.
+      const entry = await saveMark(pid, qid, existing, label ? { name: label } : {});
+      return { entry, duplicate: true };
+    }
+    return { entry: await appendSnap(pid, qid, { type, label, content }, index) };
   }
 
   return {
     projectFile, listProjects, brokenProjects, createProject, readProject, updateProject, deleteProject,
-    listProjectVersions, readProjectVersion, restoreVersion, recordExport, readHistory, recordHistory,
+    listProjectVersions, readProjectVersion, restoreVersion, recordExport, readHistory, recordHistory, listHistory, editHistory,
     addHistory: appendSnap, archiveProject,
   };
 }

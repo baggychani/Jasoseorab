@@ -984,7 +984,8 @@ document.addEventListener('keydown', (e) => {
   }
   if (saveKey) {
     e.preventDefault();
-    if (S.route.view === 'project' && curQuestion()) EditorSave.checkpoint();
+    if (e.target.closest?.('.hist-actions')) e.target.closest('form').requestSubmit();
+    else if (S.route.view === 'project' && curQuestion()) EditorSave.checkpoint();
     else if ($('[data-act="library-save"]')) $('[data-act="library-save"]').click();
     else LibraryDrafts.resume().then(requireSaved).then(() => toast('저장했습니다'), err => toast(err.message, 'error'));
     return;

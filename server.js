@@ -302,13 +302,17 @@ async function api(req, res, pathname, query) {
     return send(res, 200, await serial(() => projectStore.recordExport(id, updatedAt)));
   }
 
-  if (parts[0] === 'projects' && parts[2] === 'history' && parts.length === 4) {
+  if (parts[0] === 'projects' && parts[2] === 'history' && parts.length >= 4) {
     const pid = safeId(parts[1]);
     const qid = safeId(parts[3]);
-    if (m === 'GET') return send(res, 200, (await projectStore.readHistory(pid, qid)).reverse());
-    if (m === 'POST') {
+    if (m === 'GET' && parts.length === 4) return send(res, 200, await projectStore.listHistory(pid, qid));
+    if (m === 'POST' && parts.length === 4) {
       const body = await readBody(req);
-      const entry = await serial(() => projectStore.recordHistory(pid, qid, body));
+      return send(res, 200, await serial(() => projectStore.recordHistory(pid, qid, body)));
+    }
+    if (m === 'PUT' && parts.length === 5) {
+      const body = await readBody(req);
+      const entry = await serial(() => projectStore.editHistory(pid, qid, parts[4], body));
       return send(res, 200, { entry });
     }
   }

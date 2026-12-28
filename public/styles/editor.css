@@ -167,13 +167,24 @@ body.file-drag .proj-body::after { content: "여기에 놓으면 이 지원서�
 .mf-v { font-size: 12.5px; white-space: pre-wrap; color: var(--text-2); }
 
 .hist-actions { display: flex; gap: 6px; margin-bottom: 6px; }
-.hist-actions input { height: 28px; padding: 3px 9px; font-size: 12.5px; }
+.hist-actions input { min-width: 0; height: 28px; padding: 3px 9px; font-size: 12.5px; }
 .hist-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.hist-heading { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 10px 2px 1px; }
+.hist-heading:first-child { margin-top: 0; color: var(--warn); }
+.hist-row { position: relative; min-width: 0; }
+.hist-tools { position: absolute; top: 4px; right: 5px; display: flex; gap: 1px; }
+.hist-tools .tool-icon { width: 15px; height: 15px; }
+.hist-tools .hi-star:hover, .hist-tools .hi-star[aria-pressed="true"] { color: var(--warn); }
+.hi-star[aria-pressed="true"] svg { fill: var(--marker); }
+.hist-row.pinned .hist-item { border-color: color-mix(in srgb, var(--warn) 32%, var(--border)); }
 .hist-item { width: 100%; text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
-.hist-item:hover { border-color: var(--border-strong); }
-.hi-top { display: flex; justify-content: space-between; align-items: center; }
+.hist-row .hist-item:hover { border-color: var(--accent); }
+.hi-top { display: flex; align-items: center; gap: 6px; padding-right: 50px; flex-wrap: wrap; }
 .hi-time { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.hi-label { font-size: 12.5px; color: var(--accent); font-weight: 500; }
+.hi-label { font-size: 13px; color: var(--accent); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hi-reason, .hi-preview { font-size: 12px; color: var(--text-2); }
+.hi-preview { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+.hi-current { color: var(--ok); font-weight: 500; }
 .hi-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snap-type { font-size: 10.5px; font-weight: 400; padding: 1px 6px; border-radius: 8px; background: var(--sunken); color: var(--muted); vertical-align: 2px; }
 .snap-type.st-manual { background: var(--accent-soft); color: var(--accent); }

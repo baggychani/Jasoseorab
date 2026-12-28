@@ -47,7 +47,7 @@
 .meter-sub b { color: var(--text-2); font-weight: 600; }
 .meter-sub .dot { margin: 0 7px; opacity: .5; }
 
-#ed { resize: none; border: 1px solid var(--border); }
+.answer-wrap textarea { resize: none; border: 1px solid var(--border); }
 .ed-foot { display: flex; align-items: center; gap: 4px 10px; padding-top: 7px; flex-wrap: wrap; container-type: inline-size; }
 .ed-tools, .ed-font { display: flex; align-items: center; gap: 2px; }
 .ed-tools { flex-wrap: wrap; }
@@ -188,8 +188,7 @@ body.focus .editor { max-width: 860px; width: 100%; margin: 0 auto; padding-top:
 body.focus #ed { border-color: transparent; background: var(--bg); }
 
 /* 지원서 전체 읽기 */
-.read-only-note, .read-meta, .read-error { font-size: 12.5px; }
-.read-only-note { padding: 6px 0; color: var(--accent); }
+.read-meta, .read-error { font-size: 12.5px; }
 .read-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .read-toolbar label { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; }
 .read-toolbar select { min-width: 0; flex: 1; width: auto; max-width: 100%; }

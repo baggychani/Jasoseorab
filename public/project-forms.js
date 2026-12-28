@@ -310,7 +310,10 @@ const ProjectForms = (() => {
       const q = normalizeQuestion({ title: `${p.questions.length + 1}번 문항`, limit: { ...p.defaultLimit } }, p.defaultLimit);
       p.questions.push(q);
       markDirty(p);
-      location.hash = `#/p/${p.id}/${q.id}`;
+      if (S.tabs) {
+        WorkspaceTabs.open({ pid: p.id, qid: q.id });
+        renderProject();
+      } else location.hash = `#/p/${p.id}/${q.id}`;
       setTimeout(() => {
         if (curProject() === p && !$('#modal-root').children.length && location.hash === `#/p/${p.id}/${q.id}`) {
           openQuestionSettings(q.id);
@@ -339,6 +342,11 @@ const ProjectForms = (() => {
       p.questions = p.questions.filter((x) => x.id !== qid);
       markDirty(p);
       closeModal({ saved: true });
+      if (S.tabs) {
+        WorkspaceTabs.close(S.tabs.active);
+        if (S.tabs) renderProject();
+        return;
+      }
       S.current = { pid: p.id, qid: null };
       location.hash = `#/p/${p.id}`;
       if (S.route.qid !== qid) renderProject();

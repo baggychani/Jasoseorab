@@ -160,7 +160,7 @@ const S = {
   materials: [],
   route: { view: 'home' },
   current: null, // { pid, qid }
-  reading: null, // 현재 지원서에만 붙는 읽기 전용 참고 문항
+  tabs: null, // 문항 탭과 각 편집 칸의 선택 상태
   dirty: new Set(), // 저장 안 된 지원서 id
   recoveryDrafts: new Map(), // 서버본과 달라 사용자가 확인해야 하는 브라우저 임시본
   matDirty: false,
@@ -187,8 +187,8 @@ function applyTheme() {
 }
 applyTheme();
 
-// 나란히 보면서 바꾼 패널 구성은 이번에만, 글꼴과 마지막 작성 문항은 평소처럼 저장한다.
-function savePrefs() { store.set('prefs', S.reading ? { ...S.prefs, ...S.reading.before } : S.prefs); }
+// 탭을 열며 접은 패널은 이번에만, 글꼴과 마지막 작성 문항은 평소처럼 저장한다.
+function savePrefs() { store.set('prefs', S.tabs ? { ...S.prefs, ...S.tabs.before } : S.prefs); }
 
 // ---------- 패널 너비 · 접기 ----------
 // 왼쪽 메뉴(nav), 문항 목록(ql), 오른쪽 패널(side). 너비는 prefs.layout에 저장, 비어 있으면 기본값.
@@ -249,6 +249,11 @@ function rzMax(k) {
 }
 
 function rzSet(k, raw) {
+  if (S.tabs && k === 'ql') {
+    const pane = rzDrag?.h.closest('.tab-pane') || document.activeElement.closest('.tab-pane');
+    if (pane) pane.style.setProperty('--pane-list', Math.max(92, Math.round(raw)) + 'px');
+    return;
+  }
   const P = PANELS[k];
   if (P.hide) {
     const collapse = raw < P.collapseAt;
@@ -267,7 +272,8 @@ document.addEventListener('pointerdown', (e) => {
   if (!h || e.button !== 0) return;
   e.preventDefault();
   const k = h.dataset.rz;
-  rzDrag = { k, h, id: e.pointerId, x: e.clientX, w0: layoutWidths()[k], dir: k === 'side' ? -1 : 1 };
+  const w0 = S.tabs && k === 'ql' ? h.previousElementSibling.offsetWidth : layoutWidths()[k];
+  rzDrag = { k, h, id: e.pointerId, x: e.clientX, w0, dir: k === 'side' ? -1 : 1 };
   if (k === 'side' && S.fileView) S.fileView.wide = false; // 직접 끄는 너비를 따름
   h.setPointerCapture(e.pointerId);
   h.classList.add('active');
@@ -293,6 +299,7 @@ document.addEventListener('pointercancel', rzEnd);
 document.addEventListener('dblclick', (e) => {
   const h = e.target.closest('.rz');
   if (!h) return;
+  if (S.tabs && h.dataset.rz === 'ql') return h.closest('.tab-pane').style.removeProperty('--pane-list');
   delete S.prefs.layout[h.dataset.rz];
   savePrefs();
   applyLayout();
@@ -305,11 +312,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
     const step = (e.shiftKey ? 64 : 16) * (e.key === 'ArrowRight' ? 1 : -1) * (k === 'side' ? -1 : 1);
+    if (S.tabs && k === 'ql') return rzSet(k, h.previousElementSibling.offsetWidth + step);
     S.prefs.layout[k] = layoutWidths()[k];
     rzSet(k, S.prefs.layout[k] + step);
     savePrefs();
   } else if (e.key === 'Home') {
     e.preventDefault();
+    if (S.tabs && k === 'ql') return h.closest('.tab-pane').style.removeProperty('--pane-list');
     delete S.prefs.layout[k];
     savePrefs();
     applyLayout();
@@ -414,7 +423,7 @@ function showPicked() {
 
 function render() {
   const v = S.route.view;
-  if (S.reading && v !== 'project') SideBySide.leave();
+  if (S.tabs && v !== 'project') WorkspaceTabs.leave();
   if (v !== 'project') S.current = null;
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
@@ -432,9 +441,17 @@ function render() {
 
 // ---------- 지원서 화면 ----------
 
+function answerHtml() {
+  return `<div class="answer-wrap">
+    <div class="answer-marks" aria-hidden="true"></div>
+    <textarea data-bind="content" aria-label="자기소개서 본문" spellcheck="false"
+      placeholder="여기에 작성하세요. 자동으로 저장되고, 수정본이 계속 기록됩니다."></textarea>
+  </div>`;
+}
+
 function renderProject() {
   const p = findProject(S.route.pid);
-  if (S.reading) SideBySide.reconcile(p);
+  if (S.tabs) WorkspaceTabs.reconcile(p);
   if (!p) {
     $('#main').innerHTML = `<div class="page"><p>지원서를 찾을 수 없습니다. <a href="#/">홈으로</a></p></div>`;
     S.current = null;
@@ -451,13 +468,42 @@ function renderProject() {
   S.current = { pid: p.id, qid: q ? q.id : null };
   ProjectFiles.enter(p);
 
+  $('#main').innerHTML = projectHtml(p, q);
+  watchHeadH();
+  if (q) {
+    initEditor($('.proj'), q);
+    setActiveEditor($('.proj'), true);
+    applyEditorPrefs();
+    if (S.tabs) WorkspaceTabs.mount();
+    renderSide();
+  }
+  setSaveState(S.saveState);
+}
+
+function initEditor(root, q) {
+  const ed = $('.answer-wrap textarea', root);
+  ed.value = q.content;
+  bindAnnotations(ed, q);
+  updateCounter(q, root);
+}
+
+// 도구 패널과 단축키는 현재 선택한 편집기 하나에만 연결한다.
+function setActiveEditor(root, enabled) {
+  for (const [key, selector] of [['ed', '.answer-wrap textarea'], ['answer-marks', '.answer-marks'], ['paste-compare', '.paste-compare']]) {
+    const el = $(selector, root);
+    if (enabled) el.id = key;
+    else el.removeAttribute('id');
+  }
+}
+
+function projectHtml(p, q, withSide = true) {
   const dd = p.status === 'writing' ? dday(p.deadline) : null;
   const submitted = isSubmitted(p);
   const draft = S.recoveryDrafts.has(p.id);
   const qi = q ? p.questions.indexOf(q) : -1;
 
-  $('#main').innerHTML = `
-  <div class="proj">
+  return `
+  <div class="proj" data-pid="${p.id}" data-qid="${q?.id || ''}">
     <header class="proj-head">
       <div class="ph-title">
         <div class="eyebrow">${esc(p.role) || '지원 직종 미입력'}</div>
@@ -473,7 +519,6 @@ function renderProject() {
       <div class="ph-actions" ${draft ? 'inert' : ''}>
         ${p.url ? `<a class="btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">지원 페이지 ↗</a>` : ''}
         <button class="btn ghost" data-act="read-project">전체 읽기</button>
-        ${q ? `<button class="btn ghost read-picker" data-act="read-picker" aria-haspopup="dialog">${toolIcon('split')}나란히 보기</button>` : ''}
         <button class="btn ghost" data-act="export-project">내보내기</button>
         <a class="btn ghost" href="#/reuse/${p.id}" title="이 양식으로 새 지원서 만들기">양식 재사용</a>
         <button class="btn ghost" data-act="project-settings">지원서 설정</button>
@@ -482,7 +527,7 @@ function renderProject() {
     ${draft ? EditorSave.recoveryBanner(p) : ''}
     <div class="proj-body ${q ? '' : 'no-q'}" ${draft ? 'inert' : ''}>
       <nav class="qlist" aria-label="문항 목록">
-        ${p.questions.map((x, i) => qItemHtml(p, x, i)).join('')}
+        ${p.questions.map((x, i) => qItemHtml(p, x, i, q?.id)).join('')}
         ${submitted ? '' : '<button class="btn ghost small add-q" data-act="add-question" aria-label="문항 추가" title="문항 추가">+ <span>문항 추가</span></button>'}
       </nav>
       <div class="rz" data-rz="ql" role="separator" aria-orientation="vertical" aria-label="문항 목록 너비 조절" tabindex="0" title="끌어서 너비 조절 · 두 번 클릭하면 기본값"></div>
@@ -497,21 +542,16 @@ function renderProject() {
           <h2 class="q-title">${esc(q.title || '제목 없음')}</h2>
           ${q.prompt ? `<p class="q-prompt">${esc(q.prompt)}</p>` : ''}
         </div>
-        <div class="meter" id="meter">
+        <div class="meter">
           <div class="meter-row">
-            <div class="meter-main"><strong id="m-val">0</strong><span id="m-max"></span></div>
-            <div id="paste-compare" hidden></div>
-            <span id="m-state" class="m-state"></span>
+            <div class="meter-main"><strong class="m-val">0</strong><span class="m-max"></span></div>
+            <div class="paste-compare" hidden></div>
+            <span class="m-state"></span>
           </div>
-          <div class="meter-bar"><i id="m-fill"></i><b id="m-min" title="최소 분량"></b></div>
-          <div class="meter-sub" id="m-sub"></div>
+          <div class="meter-bar"><i class="m-fill"></i><b class="m-min" title="최소 분량"></b></div>
+          <div class="meter-sub"></div>
         </div>
-        ${submitted ? '<div class="read-only-note">본문을 수정하려면 지원서 상태를 ‘작성 중’으로 바꾸세요.</div>' : ''}
-        <div class="answer-wrap">
-          <div id="answer-marks" aria-hidden="true"></div>
-          <textarea id="ed" data-bind="content" aria-label="자기소개서 본문" ${submitted ? 'readonly' : ''} spellcheck="false"
-            placeholder="${submitted ? NO_SAVED_ANSWER : '여기에 작성하세요. 자동으로 저장되고, 수정본이 계속 기록됩니다.'}"></textarea>
-        </div>
+        ${answerHtml()}
         <div class="ed-foot">
           <div class="ed-tools">
             <button class="tool" data-act="copy-answer" title="제출용으로 본문 복사">본문 복사</button>
@@ -527,32 +567,21 @@ function renderProject() {
           <span class="save-ind"></span>
         </div>
       </section>
-      <div class="rz" data-rz="side" role="separator" aria-orientation="vertical" aria-label="오른쪽 패널 너비 조절" tabindex="0" title="끌어서 너비 조절 · 끝까지 밀면 접힘 · 두 번 클릭하면 기본값"></div>
-      <aside class="side" id="side"></aside>` : `
+      ${withSide ? `<div class="rz" data-rz="side" role="separator" aria-orientation="vertical" aria-label="오른쪽 패널 너비 조절" tabindex="0" title="끌어서 너비 조절 · 끝까지 밀면 접힘 · 두 번 클릭하면 기본값"></div>
+      <aside class="side" id="side"></aside>` : ''}` : `
       <section class="editor empty-q">
         <p>문항이 없습니다.</p>
         ${submitted ? '지원서 상태를 ‘작성 중’으로 변경하면 문항을 추가할 수 있습니다.' : '<button class="btn primary" data-act="add-question">+ 문항 추가</button>'}
       </section>`}
     </div>
   </div>`;
-  watchHeadH();
-
-  if (q) {
-    const ed = $('#ed');
-    ed.value = q.content;
-    bindAnnotations(ed, q);
-    applyEditorPrefs();
-    updateCounter();
-    if (S.reading) SideBySide.mount();
-    renderSide();
-  }
-  setSaveState(S.saveState);
 }
 
 // 접힌 왼쪽 막대의 메뉴를 지원서 제목 아래 가로줄(.proj-body 윗선)에 맞춤.
 // 다른 화면에서는 마지막 값을 그대로 둬서 막대가 화면마다 들썩이지 않게 함.
 var headRO; // var: 첫 렌더가 이 줄보다 먼저 돌아도 안전
 function syncHeadH() {
+  if (S.tabs) return;
   const body = $('.proj-body');
   if (!body || !body.offsetParent) return;
   const y = Math.round(body.getBoundingClientRect().top);
@@ -574,12 +603,12 @@ function watchHeadH() {
   syncHeadH();
 }
 
-function qItemHtml(p, q, i) {
+function qItemHtml(p, q, i, selected = S.current?.qid) {
   const v = measure(q.content, q.limit), max = Number(q.limit.max) || 0;
   const w = max ? Math.min(100, (v / max) * 100) : v ? 100 : 0;
   const st = meterState(v, q.limit);
   const label = `${i + 1}번 ${q.title || '제목 없음'} · ${fmt(v)}${max ? '/' + fmt(max) : ''}${UNIT_LABEL[q.limit.unit]}`;
-  return `<a class="qitem ${S.current?.qid === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" data-qid="${q.id}" title="${esc(label)}" aria-label="${esc(label)}">
+  return `<a class="qitem ${selected === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" draggable="true" data-pid="${p.id}" data-qid="${q.id}" title="${esc(label)} · 끌어서 열기 (Shift+클릭)" aria-label="${esc(label)}">
     <span class="qn">${i + 1}</span>
     <span class="qbody">
       <span class="qt">${esc(q.title || '제목 없음')}</span>
@@ -592,12 +621,11 @@ function qItemHtml(p, q, i) {
 }
 
 function updateQItem(p, q) {
-  const el = $(`.qitem[data-qid="${q.id}"]`);
-  if (!el) return;
   const i = p.questions.indexOf(q);
-  const tmp = document.createElement('div');
-  tmp.innerHTML = qItemHtml(p, q, i);
-  el.replaceWith(tmp.firstElementChild);
+  for (const el of $$('.qitem')) {
+    if (el.dataset.pid !== p.id || el.dataset.qid !== q.id) continue;
+    el.outerHTML = qItemHtml(p, q, i, el.closest('.proj').dataset.qid);
+  }
 }
 
 function applyEditorPrefs() {
@@ -608,16 +636,15 @@ function applyEditorPrefs() {
   if ($('#ed')) scheduleMarks();
 }
 
-function updateCounter() {
-  const q = curQuestion();
-  if (!q || !$('#m-val')) return;
+function updateCounter(q = curQuestion(), root = $('#ed')?.closest('.proj')) {
+  if (!q || !root) return;
   const L = q.limit;
   const v = measure(q.content, L);
   const max = Number(L.max) || 0, min = Number(L.min) || 0;
   const st = meterState(v, L);
-  $('#m-val').textContent = fmt(v);
-  $('#m-max').textContent = max ? ` / ${fmt(max)} ${UNIT_LABEL[L.unit]}` : ` ${UNIT_LABEL[L.unit]}`;
-  const stateEl = $('#m-state');
+  $('.m-val', root).textContent = fmt(v);
+  $('.m-max', root).textContent = max ? ` / ${fmt(max)} ${UNIT_LABEL[L.unit]}` : ` ${UNIT_LABEL[L.unit]}`;
+  const stateEl = $('.m-state', root);
   stateEl.className = `m-state st-${st}`;
   const perChar = L.unit === 'bytes' ? (L.enc === 'euckr' ? 2 : 3) : 1;
   stateEl.textContent = {
@@ -626,14 +653,14 @@ function updateCounter() {
     under: `최소까지 ${fmt(min - v)}${UNIT_LABEL[L.unit]}`,
     ok: max ? `${fmt(max - v)}${UNIT_LABEL[L.unit]} 남음${L.unit === 'bytes' ? ` · 한글 약 ${fmt(Math.floor((max - v) / perChar))}자` : ''}` : '',
   }[st];
-  const fill = $('#m-fill');
+  const fill = $('.m-fill', root);
   fill.style.width = (max ? Math.min(100, (v / max) * 100) : 0) + '%';
-  fill.className = `st-${st}`;
-  const minEl = $('#m-min');
+  fill.className = `m-fill st-${st}`;
+  const minEl = $('.m-min', root);
   minEl.style.display = min && max ? '' : 'none';
   if (min && max) minEl.style.left = Math.min(100, (min / max) * 100) + '%';
   const t = q.content;
-  $('#m-sub').innerHTML = [
+  $('.meter-sub', root).innerHTML = [
     `공백 포함 <b>${fmt(charLen(t))}</b>자`,
     `공백 제외 <b>${fmt(charLenNoSpace(t))}</b>자`,
     `UTF-8 <b>${fmt(byteLen(t, 'utf8', L.nl))}</b> Byte`,
@@ -796,7 +823,12 @@ const ACTIONS = {
     if (q) copyText(normText(q.content));
   },
   focus: () => { document.body.classList.toggle('focus'); scheduleMarks(); $('#ed')?.focus(); },
-  'font-toggle': (el) => { S.prefs.font = S.prefs.font === 'serif' ? 'sans' : 'serif'; savePrefs(); applyEditorPrefs(); el.textContent = S.prefs.font === 'serif' ? '명조' : '고딕'; },
+  'font-toggle': () => {
+    S.prefs.font = S.prefs.font === 'serif' ? 'sans' : 'serif';
+    savePrefs();
+    applyEditorPrefs();
+    for (const button of $$('[data-act="font-toggle"]')) button.textContent = S.prefs.font === 'serif' ? '명조' : '고딕';
+  },
   'font-size': (el) => { S.prefs.size = Math.min(24, Math.max(13, S.prefs.size + Number(el.dataset.d))); savePrefs(); applyEditorPrefs(); },
 
   'project-delete': async (el, _event, tear = null) => {
@@ -861,7 +893,7 @@ document.addEventListener('input', (e) => {
     const p = curProject(), q = curQuestion();
     if (!p) return;
     if (b === 'content' && q) {
-      if (isSubmitted(p) || el.value === q.content) return;
+      if (el !== $('#ed') || el.value === q.content) return;
       if (e.inputType?.startsWith('insertFromPaste') && q.content.trim()) {
         const record = EditorSave.rememberPaste(p, q);
         offerPasteComparison(p, q, record, el.value, editSelection);

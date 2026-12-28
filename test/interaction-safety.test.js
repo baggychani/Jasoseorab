@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const noop = () => {};
 const script = name => fs.readFileSync(require.resolve('../public/' + name + '.js'), 'utf8');
 
-function page() {
+function page(writing = {}) {
   const nodes = {}, events = {};
   const root = nodes['#modal-root'] = { children: [] };
   const document = {
@@ -21,7 +21,7 @@ function page() {
   nodes['#toast'] = {};
   const ctx = vm.createContext({
     document, window: { addEventListener: document.addEventListener, innerWidth: 1200 }, navigator: {},
-    JasoWriting: {}, NAV_I: {}, requestAnimationFrame: noop, setTimeout: noop, clearTimeout: noop,
+    JasoWriting: writing, NAV_I: {}, requestAnimationFrame: noop, setTimeout: noop, clearTimeout: noop,
     structuredClone, deleteButton: () => '', markDirty: noop, saveNow: noop, location: { hash: '#/p/A/q' },
     FormData: class { get() { return null; } },
   });
@@ -424,94 +424,68 @@ test('저장하지 않은 설정을 유지하면 뒤로 가기와 새로고침�
   assert.match(ctx.modalDiscardMessage(), /저장하지 않고/);
 });
 
-test('나란히 보기는 같은 번호를 먼저 열고, 번호가 없을 때만 답변이 있는 다른 문항을 찾는다', () => {
+test('각 문항 탭은 일반 편집 화면을 유지하고 오른쪽 도구만 별도로 공유한다', () => {
+  const { ctx } = page(require('../public/writing'));
+  const p = { id: 'A', name: '지원서', status: 'submitted', questions: ['1', '2'].map(id => ({
+    id, title: id + '번 제목', prompt: id + '번 질문', limit: { unit: 'chars', max: 800 }, content: '',
+  })) };
+  for (const q of p.questions) {
+    const full = ctx.projectHtml(p, q);
+    const tab = ctx.projectHtml(p, q, false);
+    assert.equal(tab.trim(), full.replace(/<div class="rz" data-rz="side"[\s\S]*?<\/aside>/, '').trim());
+    for (const part of ['proj-head', 'ph-actions', 'qlist', 'q-head', 'q-prompt', 'meter', 'ed-foot']) {
+      assert.ok(tab.includes(`class="${part}"`), part);
+    }
+    assert.ok(tab.includes(q.prompt));
+    assert.ok(tab.includes(`class="qitem active" href="#/p/A/${q.id}"`));
+    assert.doesNotMatch(tab, /readonly|읽기 전용|id="side"/);
+  }
+});
+
+test('지원서 끌기는 다른 지원서의 같은 번호, 같은 지원서의 안 열린 문항을 고른다', () => {
   const { run } = page();
-  const { choices } = run(script('side-by-side') + '\nSideBySide');
-  const p = { name: '세종학당', role: '교원', questions: [
-    { title: '동기', prompt: '', content: '' },
-    { title: '경험', prompt: '수업 사례', content: '길을 묻는 지도 활동' },
-  ] };
-  const list = [{ name: '빈 지원서', questions: [] }, p];
-  assert.equal(choices(list, 0, '').length, 1);
-  assert.equal(choices(list, 0, '')[0].q, p.questions[0]);
-  assert.equal(choices(list, 1, '세종')[0].q, p.questions[1]);
-  assert.equal(choices(list, 4, '교원')[0].q, p.questions[1]);
-  assert.equal(choices(list, 0, '세종 2번 수업 지도')[0].q, p.questions[1]);
-  assert.equal(choices(list, 0, '동기 지도').length, 0);
+  const { pick } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const current = { pid: 'A', qid: 'q2' };
+  const p = { id: 'A', questions: [{ id: 'q1' }, { id: 'q2' }, { id: 'q3' }] };
+  const other = { ...p, id: 'B' };
+  assert.equal(pick(other, current, 1, [current]), p.questions[1]);
+  assert.equal(pick(p, current, 1, [current]), p.questions[0]);
+  assert.equal(pick(p, current, 1, [current, { pid: 'A', qid: 'q1' }]), p.questions[2]);
+  assert.equal(pick({ id: 'B', questions: [] }, current, 1, [current]), undefined);
 });
 
-function readingPage() {
-  const env = page();
-  const { ctx, S, run, nodes } = env;
-  const view = run(script('side-by-side') + '\nSideBySide');
-  const project = id => ctx.normalizeProject({ id, name: id, questions: [
-    { id: 'one', content: '첫째' }, { id: 'two', content: id + ' <글>', prompt: '둘째 질문' },
-  ] });
-  const owner = project('A'), other = project('B');
-  S.projects = [owner, other];
-  S.current = { pid: 'A', qid: 'two' };
-  S.route = { view: 'project', ...S.current };
-  Object.assign(S.prefs, { sideHidden: false, tab: 'memo', layout: { side: 388 } });
-  nodes['#ed'] = { value: '작성 중', selectionStart: 2, focus: noop };
-  nodes['.proj'] = { classList: { add: noop, remove: noop } };
-  nodes['.proj-body'] = { style: { setProperty: noop } };
-  nodes['.read-divider'] = { setAttribute: noop, remove: noop };
-  nodes['.read-pane'] = { remove: noop };
-  nodes['.read-question'] = {};
-  nodes['.read-pane .read-prompt'] = { querySelector: () => ({}) };
-  nodes['.read-text'] = { setAttribute: noop, classList: { toggle: noop }, clientHeight: 300 };
-  ctx.toolIcon = () => '';
-  ctx.scheduleMarks = ctx.renderSide = noop;
-  const open = (pid, qid) => env.actions['read-next']({ dataset: { pid, qid }, closest: () => null });
-  return { ...env, view, owner, other, open };
-}
-
-test('참고 문항과 스크롤은 작성 위치와 독립적이고 패널의 임시 설정은 저장하지 않는다', () => {
-  const { actions, nodes, S, ctx, view, owner, other, open } = readingPage();
-  const original = JSON.stringify(S.projects);
-  const prefs = structuredClone(S.prefs);
-  let saved;
-  ctx.localStorage = { setItem: (_, value) => { saved = JSON.parse(value); } };
-  open('A');
-  assert.equal(S.reading, null);
-  open('B');
-  assert.equal(nodes['.read-text'].textContent, 'B <글>');
-  assert.equal(S.prefs.sideHidden, true);
-  nodes['.read-text'].scrollTop = 83;
-  const change = value => nodes['.read-question'].onchange({ target: { value } });
-  change('one');
-  assert.equal(nodes['.read-text'].scrollTop, 0);
-  assert.equal(S.current.qid, 'two');
-  change('two');
-  assert.equal(nodes['.read-text'].scrollTop, 83);
-  assert.equal(nodes['#ed'].value, '작성 중');
-  assert.equal(nodes['#ed'].selectionStart, 2);
-  assert.equal(JSON.stringify(S.projects), original);
-  assert.equal(S.dirty.size, 0);
-  S.current.qid = 'one';
-  view.reconcile(owner);
-  assert.equal(S.reading.qid, other.questions[1].id);
-  S.prefs.layout.side = 525;
-  S.prefs.tab = 'review';
-  S.prefs.size = 19;
-  ctx.savePrefs();
-  assert.deepEqual(saved, { ...prefs, size: 19 });
-  actions['read-close']();
-  assert.equal(S.reading, null);
-  assert.deepEqual(structuredClone(S.prefs), saved);
+test('탭은 지원서와 문항을 함께 구분하고 드롭한 방향에 열며 이미 열린 본문은 복제하지 않는다', () => {
+  const { run } = page();
+  const { place } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const a = { pid: 'A', qid: 'q1' }, b = { pid: 'A', qid: 'q2' }, c = { pid: 'B', qid: 'q1' };
+  const groups = [{ items: [a], selected: a }];
+  const visible = () => groups.map(g => g.selected);
+  assert.equal(place(groups, a, b, 0), b);
+  assert.deepEqual(visible(), [b, a]);
+  place(groups, b, c, 1);
+  assert.deepEqual(visible(), [b, c]);
+  assert.equal(place(groups, c, { ...a }), a);
+  assert.deepEqual(visible(), [b, a]);
+  place(groups, a, { ...a }, 0);
+  assert.deepEqual(visible(), [a, c]);
+  place(groups, c, c, 0);
+  assert.deepEqual(visible(), [c, a]);
+  assert.deepEqual(groups.flatMap(g => g.items), [c, b, a]);
 });
 
-test('다른 지원서로 이동하거나 동기화에서 참고 문항이 사라지면 원래 패널을 복구한다', () => {
-  const { S, view, owner, other, open } = readingPage();
-  open('B', 'one');
-  assert.equal(S.reading.qid, 'one');
-  view.reconcile(other);
-  assert.equal(S.reading, null);
+test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널을 복구한다', () => {
+  const { S, run } = page();
+  const { reconcile } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const p = { id: 'A', questions: [{ id: '1' }, { id: '2' }] };
+  S.projects = [p];
+  const active = { pid: 'A', qid: '1' }, other = { pid: 'A', qid: '2' };
+  S.route = { view: 'project', ...active };
+  S.tabs = { active, groups: [active, other].map(t => ({ selected: t, items: [t] })), before: { sideHidden: false } };
+  S.prefs.sideHidden = true;
+  reconcile(p);
+  assert.equal(S.tabs.groups.length, 2);
+  p.questions.pop();
+  reconcile(p);
+  assert.equal(S.tabs, null);
   assert.equal(S.prefs.sideHidden, false);
-  open('B');
-  other.questions.pop();
-  view.reconcile(owner);
-  assert.equal(S.reading, null);
-  assert.equal(S.prefs.sideHidden, false);
-  assert.equal(S.current.pid, 'A');
 });

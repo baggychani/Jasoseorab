@@ -26,19 +26,19 @@
 }
 .answer-wrap:focus-within { background: var(--surface); }
 body.focus .answer-wrap { background: var(--bg); }
-.answer-wrap #ed, #answer-marks {
+.answer-wrap textarea, .answer-marks {
   position: absolute; inset: 0; margin: 0; height: 100%; width: 100%;
   font-size: var(--writing-size); font-family: var(--writing-font); line-height: var(--writing-leading);
   white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; letter-spacing: -.005em; tab-size: 4;
   border-width: 1px; border-style: solid; border-radius: var(--radius); padding: 20px 24px;
   scrollbar-gutter: stable; text-align: start;
 }
-.answer-wrap #ed, .answer-wrap #ed:focus, body.focus .answer-wrap #ed { background: transparent; }
-#answer-marks { border-color: transparent; color: transparent; overflow: hidden; pointer-events: none; user-select: none; }
+.answer-wrap textarea, .answer-wrap textarea:focus, body.focus .answer-wrap textarea { background: transparent; }
+.answer-marks { border-color: transparent; color: transparent; overflow: hidden; pointer-events: none; user-select: none; }
 .ink { background: var(--quote-paper); border-bottom: 1.5px dotted var(--quote-ink); }
 .ink.is-active { background: var(--quote-mark); border-bottom: 2px solid var(--quote-ink); }
 @media (max-width: 1080px) { .answer-wrap { min-height: 480px; } }
-@media (max-width: 820px) { .answer-wrap #ed, #answer-marks { padding: 14px 16px; } }
+@media (max-width: 820px) { .answer-wrap textarea, .answer-marks { padding: 14px 16px; } }
 @media (forced-colors: active) { .ink { border-color: LinkText; } }
 
 /* 작성 도구 */

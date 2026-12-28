@@ -1,7 +1,7 @@
-#paste-compare:not([hidden]) { display: flex; align-items: center; gap: 3px; margin-left: auto; }
-#paste-compare .link-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--accent); }
-#paste-compare .icon-btn { font-size: 11px; width: 21px; height: 21px; }
-#paste-compare .tool-icon { width: 16px; height: 16px; }
+.paste-compare:not([hidden]) { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+.paste-compare .link-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--accent); }
+.paste-compare .icon-btn { font-size: 11px; width: 21px; height: 21px; }
+.paste-compare .tool-icon { width: 16px; height: 16px; }
 .meter-row { flex-wrap: wrap; row-gap: 2px; }
 
 .modal.compare-modal {

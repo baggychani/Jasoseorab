@@ -193,18 +193,11 @@ body.nav-hidden #nav { padding: 0; overflow: hidden; scrollbar-gutter: auto; } /
 /* 내비 핀: 고정한 것은 이름 앞에 작은 핀. 올리면 오른쪽 끝에 고정 버튼이 배지 위로 겹쳐 뜸 (자리를 차지하지 않음) */
 .nav-project-row { position: relative; min-width: 0; }
 .np-name .pin-i { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -1.5px; color: var(--accent); }
-.nav-project-row > :is(.pin-btn, .read-next) { position: absolute; top: 3px; right: 4px; margin: 0; background: var(--sunken); opacity: 0; }
-.nav-project-row > .read-next { color: var(--accent); }
-.nav-project-row > .read-next + .pin-btn { right: 31px; }
+.nav-project-row > .pin-btn { position: absolute; top: 3px; right: 4px; margin: 0; background: var(--sunken); opacity: 0; }
 .nav-project-row:has(.active) > .pin-btn { background: var(--accent-soft); }
 .nav-project-row:is(:hover, :focus-within) > button { opacity: 1; }
 .nav-project-row:is(:hover, :focus-within) .navproj:not(.active) { background: var(--sunken); }
-.nav-project-row:is(:hover, :focus-within) .navproj:has(~ .read-next) { padding-right: 61px; }
-.nav-project-row:is(:hover, :focus-within) .navproj:has(~ .read-next) > :is(.dd, .np-st) { display: none; }
 .nav-project-row > button:hover { background: var(--border); }
-.nav-project-row:has(.read-next[aria-pressed="true"]) .navproj { box-shadow: inset 2px 0 var(--accent); }
-.nav-project-row:not(:hover, :focus-within) > .read-next[aria-pressed="true"] { opacity: 1; background: var(--accent-soft); }
-.nav-project-row:not(:hover, :focus-within):has(.read-next[aria-pressed="true"]) > .navproj { padding-right: 34px; }
 .nav-empty { color: var(--muted); font-size: 12.5px; padding: 4px 10px; margin: 0; }
 /* 내비 아래: 연동·저장 카드 + 작은 버튼 줄 */
 .nav-foot { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--border); }

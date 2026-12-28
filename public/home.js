@@ -1,7 +1,7 @@
 'use strict';
 
 // 홈과 왼쪽 내비게이션이 같은 지원서 순서와 상태 표시를 사용한다.
-const { renderHome, renderNav, HomeUndo, sortProjects } = (() => {
+const { renderHome, renderNav, HomeUndo } = (() => {
   // 고정한 지원서가 맨 위, 그다음 작성 중(마감 순) → 끝난 것(최근 순)
   function sortProjects(list) {
     const active = (p) => p.status === 'writing' || p.status === 'hold';
@@ -67,12 +67,10 @@ const { renderHome, renderNav, HomeUndo, sortProjects } = (() => {
       <div class="nav-projects">
         ${ps.map((p) => {
           const dd = p.status === 'writing' ? dday(p.deadline) : null;
-          const beside = S.current?.qid && S.current.pid !== p.id && p.questions.length && !S.recoveryDrafts.has(S.current.pid);
-          return `<div class="nav-project-row"><a href="#/p/${p.id}" class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
+          return `<div class="nav-project-row"><a href="#/p/${p.id}" draggable="true" data-pid="${p.id}" ${S.current?.qid ? 'title="끌어서 열기 (Shift+클릭)"' : ''} class="navproj ${S.route.pid === p.id ? 'active' : ''} ${p.status !== 'writing' ? 'inactive' : ''} ${p.pinned ? 'pinned' : ''}">
             <span class="np-name">${p.pinned ? PIN_SVG : ''}${esc(p.name)}</span>
             ${dd ? `<span class="dd ${dd.cls}">${dd.label}</span>` : statusPill(p.status, 'np-st')}
           </a>
-            ${beside ? `<button class="icon-btn read-next" data-act="read-next" data-pid="${esc(p.id)}" title="${esc(p.name)} 옆에 열기" aria-label="${esc(p.name)} 옆에 열기" aria-pressed="${S.reading?.pid === p.id}">${toolIcon('split')}</button>` : ''}
             ${pinBtn(p)}
           </div>`;
         }).join('') || '<p class="nav-empty">아직 지원서가 없습니다.</p>'}
@@ -310,5 +308,5 @@ const { renderHome, renderNav, HomeUndo, sortProjects } = (() => {
     'toggle-nav': () => togglePanel('nav'),
   });
 
-  return { renderHome, renderNav, HomeUndo, sortProjects };
+  return { renderHome, renderNav, HomeUndo };
 })();

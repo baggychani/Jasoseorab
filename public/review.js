@@ -12,10 +12,10 @@ async function changeProjectStatus(p, el) {
   p.status = value;
   markDirty(p);
   render();
-  const select = $('[data-change="p.status"]');
-  if (select) select.disabled = true;
+  const selects = $$('[data-change="p.status"]').filter(el => el.closest('.proj').dataset.pid === p.id);
+  for (const el of selects) el.disabled = true;
   await saveNow();
-  if (select) select.disabled = false;
+  for (const el of selects) el.disabled = false;
   if (p !== curProject() || S.conflict) return;
   if (S.dirty.has(p.id)) toast('상태 저장을 다시 시도하고 있습니다.', 'error');
   else if (value === 'submitted') toast('제출본을 보관했습니다. 전체 읽기에서 확인할 수 있어요.');

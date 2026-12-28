@@ -522,11 +522,11 @@ test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작�
       addEventListener(type, fn) { handlers[type] = fn; },
       dispatchEvent(e) { handlers[e.type](e); },
       setSelectionRange(a, b, dir) { this.selectionStart = a; this.selectionEnd = b; this.selectionDirection = dir; },
-      write(text) {
-        handlers.beforeinput({ inputType: 'insertText' });
+      write(text, inputType = 'insertText') {
+        handlers.beforeinput({ inputType });
         this.value = text;
         this.setSelectionRange(text.length, text.length, 'none');
-        handlers.input({ inputType: 'insertText' });
+        handlers.input({ inputType });
       },
       key(key) { handlers.keydown({ key, ctrlKey: true, preventDefault: noop }); },
     };
@@ -546,6 +546,29 @@ test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작�
   b.write('새 답변');
   b.key('y');
   assert.equal(b.value, '새 답변');
+  // 끌어 옮긴 글은 한 번에 제자리로 돌아온다.
+  b.write('새', 'deleteByDrag');
+  b.write('답변 새', 'insertFromDrop');
+  b.key('z');
+  assert.equal(b.value, '새 답변');
+});
+
+test('답변에서 선택한 글을 다른 칸으로 끌면 원래 답변에 남기고 같은 답변 안에서는 옮긴다', () => {
+  const { run, emit } = page();
+  run(script('answer-history'));
+  const field = answer => ({ matches: () => answer });
+  const from = field(true), other = field(true), memo = field(false);
+  function removes(source, target) {
+    let kept = false;
+    emit('dragover', { target, preventDefault: noop });
+    emit('beforeinput', { inputType: 'deleteByDrag', target: source,
+      preventDefault() { kept = true; }, stopImmediatePropagation: noop });
+    return !kept;
+  }
+  assert.equal(removes(from, other), false);
+  assert.equal(removes(from, memo), false);
+  assert.equal(removes(from, from), true);
+  assert.equal(removes(memo, from), true);
 });
 
 test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 함께 찾는다', () => {

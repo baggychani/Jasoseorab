@@ -417,6 +417,7 @@ function render() {
   const v = S.route.view;
   if (v !== 'project' && (S.tabs || S.current?.qid)) WorkspaceTabs.pause();
   if (v !== 'project') S.current = null;
+  if (typeof WorkspaceTabs !== 'undefined') WorkspaceTabs.drawBar();
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
   if (v === 'project') renderProject();

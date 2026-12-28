@@ -321,9 +321,10 @@ test('소재를 삭제하는 동안 문항 연결을 숨기고 같은 ID를 되�
 });
 
 test('답변 검색은 쉼표와 공백을 섞어도 모든 검색어를 포함한 문항만 강조한다', () => {
-  const { nodes, run, S } = page();
+  const { ctx, nodes, run, S } = page();
   run(script('search'));
-  let input;
+  let input, writing = null;
+  ctx.WorkspaceTabs = { writing: () => writing };
   nodes['#main'] = {};
   nodes['#search-input'] = { addEventListener: (_, fn) => { input = fn; } };
   const results = nodes['#search-results'] = { replaceChildren() { this.innerHTML = ''; } };
@@ -341,6 +342,10 @@ test('답변 검색은 쉼표와 공백을 섞어도 모든 검색어를 포함�
   assert.equal(search(', 리더십，、 봉사,, 봉사 '), result);
   assert.match(search('리더십, 봉사, 갈등'), /결과가 없습니다/);
   assert.equal(search(' ,，、 '), '');
+  // 쓰던 글이 있을 때만, 그 글을 뺀 결과에 옆에 여는 버튼을 둔다.
+  assert.doesNotMatch(search('봉사'), /open-beside/);
+  writing = { pid: 'p', qid: 'q1' };
+  assert.deepEqual(search('봉사').match(/data-act="open-beside" data-pid="p" data-qid="q\d"/g), ['data-act="open-beside" data-pid="p" data-qid="q2"']);
 });
 
 test('모달은 첫 입력에 포커스를 주고 변경된 값만 닫기 전에 확인한 뒤 실행 버튼으로 돌아간다', async () => {
@@ -509,6 +514,20 @@ test('분할은 최대 두 문항이며 다른 탭을 거쳐도 좌우 순서와
   remove(state, d);
   panes(a);
   assert.deepEqual(state.items, [a, c]);
+});
+
+test('찾은 답변을 옆에 열어도 쓰던 문항을 계속 고르고 있던 탭은 지우지 않는다', () => {
+  const { run } = page();
+  const { place, visible } = run(script('workspace-tabs') + '\nWorkspaceTabs');
+  const [a, b, c] = ['1', '2', '3'].map(qid => ({ pid: 'A', qid }));
+  const state = { items: [a], active: a, pair: [] };
+  place(state, b, 1, true);
+  assert.equal(state.active, a);
+  assert.deepEqual([...visible(state)], [a, b]);
+  place(state, c, 1, true);
+  assert.equal(state.active, a);
+  assert.deepEqual([...visible(state)], [a, c]);
+  assert.deepEqual(state.items, [a, b, c]);
 });
 
 test('여러 문항의 실행 취소와 다시 실행은 입력칸별로 동작하고 선택한 구간을 복원한다', () => {

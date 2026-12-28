@@ -87,6 +87,50 @@ test('시작 중 자료 폴더가 바뀌면 복구를 멈추고 같은 폴더에
   assert.deepEqual(called, [['folder', 'right']]);
 });
 
+test('핸드폰의 보관 변경과 지난 글 표시가 열린 화면에 한 번씩 반영된다', async () => {
+  const { ctx, S, run, emit } = page();
+  const state = { projectAt: 1, historyAt: 0, recent: [], asks: [] };
+  const project = { id: 'A', updatedAt: 1, archivedAt: 1, pinned: true, questions: [] };
+  let projects = 0, history = 0, renders = 0;
+  ctx.MAT_FIELDS = [];
+  ctx.syWall = false;
+  ctx.crypto = {};
+  ctx.JasoDrafts = require('../public/draft-store');
+  ctx.SpecFiles = { setCounts: () => false };
+  ctx.render = () => { renders++; };
+  ctx.renderTabBody = () => { history++; };
+  S.sync = { on: true };
+  S.serverRevision = 1;
+  S.prefs.tab = 'hist';
+  S.projects = [{ id: 'A', updatedAt: 0 }];
+  S.history = { list: { isConnected: true } };
+  ctx.document.hasFocus = () => true;
+  ctx.document.visibilityState = 'visible';
+  ctx.api = async (_, route) => {
+    if (route === '/phone') return state;
+    if (route === '/projects') { projects++; return [structuredClone(project)]; }
+    return { list: [], version: '' };
+  };
+  run(script('editor-save'));
+  run(script('phone'));
+  const check = run('PhoneNotes.start');
+  emit('compositionstart');
+  await check();
+  assert.deepEqual([projects, history], [0, 0]);
+  emit('compositionend');
+  await check();
+  await check();
+  assert.deepEqual([projects, history, renders, S.projects[0].archivedAt, S.projects[0].pinned], [1, 0, 1, 1, true]);
+  Object.assign(project, { updatedAt: 2, archivedAt: null, pinned: false });
+  state.projectAt = 2;
+  await check();
+  assert.deepEqual([projects, history, renders, S.projects[0].archivedAt, S.projects[0].pinned], [2, 0, 2, null, false]);
+  state.historyAt = 3;
+  await check();
+  await check();
+  assert.deepEqual([projects, history, renders], [3, 1, 2]);
+});
+
 test('소재 저장 뒤 파일이 복구되지 않았으면 휴지통 확인을 안내한다', async () => {
   const { ctx, nodes } = page();
   ctx.Blob = Blob;

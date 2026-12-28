@@ -163,8 +163,10 @@ const PhoneNotes = (() => {
 
   // 들어온 글이 화면에 보인 뒤에만 알린 것으로 적는다. 글을 쓰는 중이라 미뤘으면 다음에 다시 한다.
   async function announce() {
-    const last = Math.max(0, ...state.recent.map(e => e.t));
+    const last = Math.max(state.projectAt || 0, state.historyAt || 0, ...state.recent.map(e => e.t));
     if (last <= loaded || !await EditorSave.refreshFromServer(true)) return;
+    // 별표·이름은 지원서의 수정 시각이 그대로여서 열려 있는 수정 기록만 따로 불러온다.
+    if (state.historyAt > loaded && S.history?.list.isConnected) EditorSave.refreshHistory();
     loaded = last;
     const news = state.recent.filter(e => !e.use && e.t > store.get(SEEN + S.listFolderId, 0));
     if (!news.length) return;

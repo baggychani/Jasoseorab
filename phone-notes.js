@@ -11,10 +11,13 @@
 // - 알 수 없는 형식이나 다른 폴더의 파일은 처리한 것으로 표시하지 않고 그대로 둔다.
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const JasoWriting = require('./public/writing');
 const JasoDeadline = require('./public/deadline');
 const NoteEditor = require('./public/note-editor');
 const { ID_RE, httpError } = require('./data-files');
+const { validArchiveTime } = require('./project-store');
 
 const MAILBOX = 'Jasoseorab-Phone';
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -27,7 +30,7 @@ const strings = v => Array.isArray(v) && v.every(text);
 const ids = v => strings(v) && v.every(id => ID_RE.test(id));
 const fields = (names, rest) => ({ ...Object.fromEntries(names.split(' ').map(name => [name, text])), ...rest });
 const FIELDS = {
-  project: fields('name role deadline url memo status', { pinned: v => typeof v === 'boolean', defaultLimit: plain }),
+  project: fields('name role deadline url memo status', { pinned: v => typeof v === 'boolean', archivedAt: validArchiveTime, defaultLimit: plain }),
   question: fields('title prompt content memo status', { limit: plain, materialIds: ids }),
   material: fields('title period role situation action result lesson notes', { tags: strings }),
   spec: fields('kind name language grade major2 minor score issuer number date end expires hours notes'),
@@ -39,14 +42,16 @@ const RICH = {
 const richOf = (type, field) => RICH[type].includes(field) ? field + 'Rich' : null;
 const LISTS = { material: 'materials', spec: 'specs' };
 const LOCKED = ['title', 'prompt', 'content', 'limit']; // 제출한 지원서에서는 화면에서도 바꾸지 못하는 칸
-// 겹치면 묻지 않고 PC의 것을 두는 칸. 고정 표시와, PC 화면에서 없앤 문항별 작성 단계다.
-const quiet = (type, field) => field === 'pinned' || (type === 'question' && field === 'status');
+// 고정 표시와 PC 화면에서 없앤 문항별 작성 단계는 삭제 여부에 영향을 주지 않는다.
+const cosmetic = (type, field) => field === 'pinned' || (type === 'question' && field === 'status');
+// 보관 위치가 겹쳐도 PC의 것을 두되, 삭제를 결정할 때는 보관 위치의 변경을 꼭 살핀다.
+const quiet = (type, field) => field === 'archivedAt' || cosmetic(type, field);
 const LIMIT = { unit: 'bytes', min: 0, max: 1000, enc: 'utf8', nl: 1 };
 const EMPTY = {
   project: { status: 'writing', defaultLimit: LIMIT, pinned: false }, question: { status: 'draft', limit: LIMIT, materialIds: [] },
   material: { tags: [] }, spec: {},
 };
-const emptyOf = (type, field) => structuredClone(EMPTY[type][field] ?? '');
+const emptyOf = (type, field) => field === 'archivedAt' ? null : structuredClone(EMPTY[type][field] ?? '');
 
 function canon(v) {
   if (text(v)) return v.replace(/\r\n?/g, '\n');
@@ -63,16 +68,26 @@ function same(type, field, a, b) {
   return equal(fill(a), fill(b));
 }
 
+const validMark = v => plain(v) && Object.keys(v).length === 2 && text(v.name) && v.name.length <= 100 && typeof v.starred === 'boolean';
+const validFields = (type, item) => Object.entries(item).every(([k, v]) =>
+  !Object.hasOwn(FIELDS[type], k) || blank(v) || FIELDS[type][k](v));
+
 // 받아들일 수 없는 형식이면 null
 function parse(raw) {
   if (raw?.app !== 'Jasoseorab' || raw.version !== 1 || !NOTE_ID.test(raw.id) || !text(raw.kind)) return null;
   if (raw.after != null && !NOTE_ID.test(raw.after)) return null;
   const [type, what, extra] = raw.kind.split('.');
-  if (!Object.hasOwn(FIELDS, type) || extra !== undefined) return null;
+  const mark = raw.kind === 'history.mark';
+  if ((!mark && !Object.hasOwn(FIELDS, type)) || extra !== undefined) return null;
   const note = { id: raw.id, kind: raw.kind, type, after: raw.after || null, at: Number.isFinite(raw.at) ? raw.at : 0 };
-  for (const key of type === 'question' ? ['projectId', 'questionId'] : type === 'project' ? ['projectId'] : ['itemId']) {
+  const keys = mark ? ['projectId', 'questionId', 'snapshotId'] : type === 'question' ? ['projectId', 'questionId'] : type === 'project' ? ['projectId'] : ['itemId'];
+  for (const key of keys) {
     if (!text(raw[key]) || !ID_RE.test(raw[key])) return null;
     note[key] = raw[key];
+  }
+  if (mark) {
+    if (!text(raw.content) || !validMark(raw.base) || !validMark(raw.next)) return null;
+    return { ...note, content: raw.content, base: { ...raw.base }, next: { ...raw.next, name: raw.next.name.trim() } };
   }
   const known = FIELDS[type];
   // 버린 글(base)과 새로 만들거나 되살릴 글(next)은 한 벌이 통째로 온다.
@@ -80,16 +95,20 @@ function parse(raw) {
   if (whole) {
     if (!plain(raw[whole]) || (what === 'restore' && type === 'question')) return null;
     const item = structuredClone(raw[whole]);
-    if (Object.keys(item).some(k => Object.hasOwn(known, k) && !blank(item[k]) && !known[k](item[k]))) return null;
+    if (!validFields(type, item)) return null;
     if (type === 'project') {
+      if (Object.hasOwn(item, 'archivedAt') && !validArchiveTime(item.archivedAt)) return null;
       item.questions ??= [];
       if (!Array.isArray(item.questions) || item.questions.some(q => !plain(q) || !text(q.id) || !ID_RE.test(q.id))) return null;
+      if (what === 'create' && (new Set(item.questions.map(q => q.id)).size !== item.questions.length ||
+          item.questions.some(q => !validFields('question', q)))) return null;
     }
     return { ...note, [what]: true, [whole]: item };
   }
   // 핸드폰에서 고른 글: base는 고를 때 보인 PC 글, next는 핸드폰 글이다. of는 그 글을 보낸 번호다.
   if (what === 'choose') {
     const { field, use } = raw, value = raw.next ?? emptyOf(type, field), rich = plain(raw.rich) ? structuredClone(raw.rich) : null;
+    if (field === 'archivedAt') return null; // 보관 위치는 따로 고르지 않는다.
     if (!text(field) || !Object.hasOwn(known, field) || !['phone', 'now'].includes(use) || !known[field](value)) return null;
     return { ...note, choose: true, field, use, of: text(raw.of) ? raw.of : null, seen: structuredClone(raw.base ?? null),
       next: { [field]: structuredClone(value), ...(richOf(type, field) && rich && { [richOf(type, field)]: rich }) } };
@@ -106,6 +125,7 @@ function parse(raw) {
       continue;
     }
     if (!Object.hasOwn(known, k)) return null;
+    if (k === 'archivedAt' && !validArchiveTime(base[k])) return null;
     if (next[k] === null) next[k] = emptyOf(type, k); // 핸드폰은 없는 칸을 null로 적는다
     if (!known[k](next[k])) return null;
   }
@@ -115,7 +135,7 @@ function parse(raw) {
 // 핸드폰이 마지막으로 본 뒤 PC에서 바뀌지 않았는지. 새로 달린 첨삭 메모나 새 문항도 바뀐 것으로 본다.
 function untouched(type, now, base) {
   const added = (a, b) => (a || []).some(x => !(b || []).some(y => y.id === x.id));
-  if (Object.keys(FIELDS[type]).some(f => !quiet(type, f) && !same(type, f, now[f], base[f]))) return false;
+  if (Object.keys(FIELDS[type]).some(f => !cosmetic(type, f) && !same(type, f, now[f], base[f]))) return false;
   if (type === 'question') return !added(now.comments, base.comments);
   return type !== 'project' || (!added(now.questions, base.questions) &&
     (now.questions || []).every(q => untouched('question', q, base.questions.find(x => x.id === q.id))));
@@ -171,9 +191,9 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     known.delete(row.id);
     known.set(row.id, row);
   }
-  async function keepBefore(id, changes) {
+  async function keepBefore(id, changes, extra) {
     if ((await rows(beforeDir)).has(id)) return; // 도중에 꺼졌다가 다시 넣는 중
-    await append(beforeDir, { id, t: Date.now(), changes });
+    await append(beforeDir, { id, t: Date.now(), changes, ...extra });
   }
   const where = ({ projectId, questionId, itemId }) => ({ projectId, questionId, itemId });
 
@@ -211,7 +231,10 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       if (known.has(note.id)) continue;
       const twin = byId.get(note.id);
       // 드라이브가 같은 파일을 두 벌로 보여 줄 수 있다. 내용이 다르면 어느 쪽도 고르지 않는다.
-      if (twin) { if (!equal(twin.raw, entry.raw)) { twin.clash = true; bad.push(name); } continue; }
+      if (twin) {
+        if (!equal(twin.raw, entry.raw) || (note.type === 'history' && twin.content !== note.content)) { twin.clash = true; bad.push(name); }
+        continue;
+      }
       byId.set(note.id, { ...note, raw: entry.raw, mtime: entry.mtime });
     }
     unread = bad;
@@ -233,7 +256,8 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       JasoWriting.setAnswer(item, after || '');
       return;
     }
-    if (after === null) delete item[field]; else item[field] = structuredClone(after);
+    // 지원서 보관 해제는 명시적인 null이어야 한다. 생략하면 구버전의 저장으로 보고 보관 위치를 유지한다.
+    if (after === null && field !== 'archivedAt') delete item[field]; else item[field] = structuredClone(after);
     const rich = richOf(type, field);
     if (rich && (richAfter || item[rich])) item[rich] = structuredClone(richAfter ?? null);
   }
@@ -279,6 +303,32 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
   async function keepText(note, content, label) {
     if ((await projectStore.readHistory(note.projectId, note.questionId)).some(h => h.id === note.id)) return;
     await projectStore.addHistory(note.projectId, note.questionId, { id: note.id, type: 'phone', label, content });
+  }
+  // 서식만 다르거나 이 버전이 모르는 칸이 있어도 온전한 핸드폰 사본을 둔다.
+  // 휴지통을 비워도 남도록 쪽지 처리 기록에 보관한다. 지원서는 보관본에서도 열 수 있다.
+  async function keepCreation(note, item) {
+    const incoming = { ...note.next, id: note.itemId || note.questionId || note.projectId };
+    if (item && Object.keys(incoming).every(k => k === 'updatedAt' || k === 'createdAt' ||
+        isDeepStrictEqual(incoming[k], item[k]))) return;
+    await keepBefore(note.id, [], { ...where(note), kind: note.kind, incoming });
+    if (note.type === 'project') await projectStore.archiveProject(incoming, 'conflict-mine', '같은 번호로 핸드폰에서 온 지원서');
+  }
+  async function alreadyTrashed(note) {
+    await keepCreation(note);
+    return { result: 'applied', existed: true, reason: 'gone' };
+  }
+  // 다른 PC 폴더에 연결하거나 백업을 옮기면 이미 있는 글도 새 글로 올 수 있다.
+  // 고치기 전 값이 없으므로 서로 다른 칸만 묻고 PC의 나머지 칸은 건드리지 않는다.
+  async function existing(note, item, locked = false) {
+    const { type, next } = note;
+    if (!note.parentId) await keepCreation(note, item);
+    const keep = Object.keys(next).filter(f => Object.hasOwn(FIELDS[type], f) && !quiet(type, f) &&
+      !same(type, f, item[f], next[f]));
+    if (keep.includes('content')) await keepText(note, next.content ?? '', '핸드폰에서 고친 글 · 고르기 전');
+    const reason = locked && keep.some(f => LOCKED.includes(f)) ? 'submitted'
+      : keep.some(f => embedsGone(type, f, item[f], next[f])) ? 'photo'
+      : keep.includes('deadline') && !JasoDeadline.isValid(next.deadline) ? 'invalid' : 'both';
+    return { ...outcome(note, keep, reason), existed: true };
   }
   // 문항 본문은 수정 기록에, 그 밖의 칸은 지원서 전체를 보관본에 남긴 뒤 저장한다.
   async function saveProject(id, prev, next, changes, archived) {
@@ -337,27 +387,76 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     return { result: 'applied', title: nameOf(note.next) };
   }
 
-  async function applyProject(note, archived) {
+  async function createQuestion(note, prev) {
+    if (!prev) return gone(note);
+    const old = prev.questions.find(q => q.id === note.questionId);
+    if (old) return existing(note, old, JasoWriting.isSubmitted(prev));
+    if (JasoWriting.isSubmitted(prev)) {
+      if (!note.parentId) await keepCreation(note);
+      if (note.next.content?.trim()) await keepText(note, note.next.content, '핸드폰에서 고친 글 · 고르기 전');
+      return gone(note);
+    }
+    const next = structuredClone(prev), add = { ...note.next, id: note.questionId };
+    next.questions.push(add);
+    const { updatedAt } = await projectStore.updateProject(prev.id, next);
+    remember(prev.id, { ...opOf(note), from: prev.updatedAt, to: updatedAt, add: structuredClone(add) });
+    return { result: 'applied' };
+  }
+
+  // 지원서 한 벌 안의 문항도 따로 고를 수 있도록 문항마다 고유한 처리 번호를 만든다.
+  // 도중에 꺼지면 이미 처리한 문항부터 찾고, 모든 문항이 끝난 뒤에 지원서의 결과를 적는다.
+  async function existingProject(known, note, prev) {
+    const questions = [], before = new Map(prev.questions.map(q => [q.id, q]));
+    const result = await existing(note, prev);
+    let started;
+    for (const q of note.next.questions) {
+      const questionId = q.id;
+      const id = 'child-' + createHash('sha256').update(JSON.stringify([note.id, questionId])).digest('hex').slice(0, 32);
+      const saved = known.get(id);
+      if (saved) {
+        if (saved.parentId !== note.id || saved.questionId !== questionId) throw httpError(409, '문항 처리 번호가 겹쳤어요.');
+      } else {
+        const child = { id, parentId: note.id, projectId: note.projectId, questionId, type: 'question', kind: 'question.create', at: note.at, next: q };
+        const old = before.get(questionId);
+        let receipt;
+        if (old) {
+          receipt = await existing(child, old, JasoWriting.isSubmitted(prev));
+          if (receipt.result === 'applied') {
+            // 문항 추가에는 성공했지만 처리 결과를 적기 전에 꺼졌다면 같은 번호로 마저 적는다.
+            started ??= await rows(beforeDir);
+            if (!started.has(id)) continue;
+            receipt = { result: 'applied' };
+          }
+        } else {
+          await keepBefore(id, []);
+          receipt = await createQuestion(child, await projectStore.readProject(note.projectId));
+        }
+        await record(known, { ...opOf(child), parentId: note.id, ...receipt });
+      }
+      questions.push({ questionId, id });
+    }
+    return { ...result, questions };
+  }
+
+  async function applyProject(note, archived, known) {
     const { projectId: pid, questionId: qid, type } = note;
     const prev = await projectStore.readProject(pid);
+    if (type === 'history') {
+      if (!prev?.questions.some(q => q.id === qid)) return { result: 'chosen', reason: 'gone' };
+      const { conflict, mark, markRevision } = await projectStore.applyPhoneMark(pid, qid, note);
+      return conflict ? { result: 'chosen', reason: 'changed', mark, markRevision } : { result: 'applied', mark, markRevision };
+    }
     if (type === 'project' && note.create) {
-      // 결과를 적기 전에 꺼졌다면 이미 만들어져 있다. PC에서 지운 지원서도 되살리지 않는다.
-      if (prev || await isTrashed(type, pid)) return { result: 'applied', existed: true };
+      if (prev) return existingProject(known, note, prev);
+      if (await isTrashed(type, pid)) return alreadyTrashed(note);
       await makeProject(note);
       return { result: 'applied' };
     }
     if (note.restore) return prev ? { result: 'applied', existed: true } : restore(note);
     if (note.trash) return prev ? trashProject(note, prev) : { result: 'applied', existed: true };
     if (!prev) return gone(note);
+    if (type === 'question' && note.create) return createQuestion(note, prev);
     const next = structuredClone(prev);
-    if (type === 'question' && note.create) {
-      if (next.questions.some(q => q.id === qid)) return { result: 'applied', existed: true };
-      const add = { ...note.next, id: qid };
-      next.questions.push(add);
-      const { updatedAt } = await projectStore.updateProject(pid, next);
-      remember(pid, { ...opOf(note), from: prev.updatedAt, to: updatedAt, add: structuredClone(add) });
-      return { result: 'applied' };
-    }
     const item = type === 'question' ? next.questions.find(q => q.id === qid) : next;
     if (!item) {
       if (note.next.content?.trim()) await keepText(note, note.next.content, '핸드폰에서 고친 글');
@@ -389,7 +488,8 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     const { type, itemId } = note, k = LISTS[type], { list, version } = await lists.readListState(k);
     const prev = list.find(x => x.id === itemId);
     if (note.create) {
-      if (prev || await isTrashed(type, itemId)) return { result: 'applied', existed: true };
+      if (prev) return existing(note, prev);
+      if (await isTrashed(type, itemId)) return alreadyTrashed(note);
       await addItem(note);
       return { result: 'applied' };
     }
@@ -458,7 +558,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       for (const note of left) {
         if (note.after && !known.has(note.after) && Date.now() - note.mtime < DAY) { later.push(note); continue; }
         try {
-          const result = note.choose ? await applyChoice(known, note) : LISTS[note.type] ? await applyItem(note) : await applyProject(note, archived);
+          const result = note.choose ? await applyChoice(known, note) : LISTS[note.type] ? await applyItem(note) : await applyProject(note, archived, known);
           await replaceOlder(known, note);
           if (note.trash) await dropAsks(known, note);
           await record(known, { ...opOf(note), ...result });
@@ -598,13 +698,17 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
   // recent: 최근 2주 동안 들어온 글과 고른 글. 들어온 글은 넣기 전 값, 고른 글은 고르지 않은 쪽까지 다시 볼 수 있다.
   async function state() {
     const once = new Map(), known = await results(), { asks, settled } = await open(known, once), before = await rows(beforeDir), recent = [];
-    for (const row of [...known.values()].filter(r => r.t > Date.now() - 14 * DAY && !r.existed).slice(-30).reverse()) {
+    // 고정·보관과 지난 글 표시는 글 고르기 목록에 나오지 않는다. 열린 창이 갱신 시점을 알 수 있게 한다.
+    const all = [...known.values()];
+    const projectAt = all.findLast(r => r.kind === 'project.update')?.t || 0;
+    const historyAt = all.findLast(r => r.kind === 'history.mark' && r.mark)?.t || 0;
+    for (const row of all.filter(r => r.kind !== 'history.mark' && r.t > Date.now() - 14 * DAY && (!r.existed || r.picked)).slice(-30).reverse()) {
       const at = await find(row, once), base = { ...describe(row, at), t: row.t };
       const what = row.kind.split('.')[1];
       if (what === 'choose') continue; // 고른 글은 원래 글의 줄에 함께 보인다
       if (what === 'trash') { recent.push({ ...base, act: row.result === 'applied' ? row.undone ? 'returned' : 'trash' : 'stayed' }); continue; }
       if (what === 'restore') { recent.push({ ...base, act: 'restore' }); continue; }
-      if (what === 'create') { if (row.result === 'applied') recent.push(base); continue; }
+      if (what === 'create' && row.result === 'applied') { recent.push(base); continue; }
       for (const c of before.get(row.id)?.changes || []) {
         if (quiet(at.type, c.field) || row.keep?.includes(c.field) || row.picked?.[c.field] || row.undone?.includes(c.field)) continue;
         recent.push({ ...base, field: c.field, now: c.before ?? emptyOf(at.type, c.field), want: c.after,
@@ -612,7 +716,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       }
       for (const [field, { use, now }] of Object.entries(row.picked || {})) recent.push({ ...base, field, use, now, want: row.want[field] });
     }
-    return { asks, recent, settle: settled.length > 0, unread: unread.length };
+    return { asks, recent, projectAt, historyAt, settle: settled.length > 0, unread: unread.length };
   }
 
   async function write(id, { type, project, index, item }, changes) {

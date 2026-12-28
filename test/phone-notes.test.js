@@ -256,6 +256,197 @@ test('한 번에 온 여러 칸은 칸마다 견주어 겹친 칸만 묻고, 지
   assert.deepEqual([back.role, back.deadline || ''], ['PC에서 바꾼 직무', '']);
 });
 
+const plainMark = { name: '', starred: false };
+const mark = (s, more) => s.send({ kind: 'history.mark', projectId: P, questionId: Q, snapshotId: 'local-1', addressed: true,
+  content: FIRST, base: plainMark, next: { name: '검토 전', starred: true }, ...more });
+const pastRows = s => s.projectStore.listHistory(P, Q);
+const savedMarks = async s => JSON.parse(await fs.readFile(path.join(s.dirs.history, P, 'marks', Q + '.json'), 'utf8'));
+
+test('핸드폰이 결과를 받기 전에 PC에서 원래 표시로 돌아가도 쪽지보다 나중에 고친 것을 알 수 있다', async t => {
+  const s = await setup(t), [{ id }] = await pastRows(s);
+  const phone = await mark(s);
+  await s.take();
+  const receipt = (await s.results()).get(phone.id);
+  assert.equal(receipt.markRevision, 1);
+  assert.deepEqual(receipt.mark, { id, ...phone.next });
+  assert.deepEqual((await savedMarks(s))[id], { ...phone.next, revision: 1 });
+  await s.projectStore.editHistory(P, Q, id, plainMark);
+  assert.deepEqual((await savedMarks(s))[id], { ...phone.base, revision: 2 });
+  await s.projectStore.editHistory(P, Q, id, { starred: false });
+  assert.equal((await savedMarks(s))[id].revision, 2);
+  await s.projectStore.recordHistory(P, Q, { type: 'manual', content: FIRST, label: '고친 이름' });
+  const other = await mark(s, { content: PHONE });
+  const kept = await mark(s, { next: { name: '다른 이름', starred: false } });
+  await s.take();
+  const results = await s.results();
+  assert.equal(results.get(kept.id).result, 'chosen');
+  assert.equal(results.get(kept.id).markRevision, 3);
+  assert.equal(results.get(other.id).markRevision, 1);
+  assert.equal(results.get(phone.id).markRevision, 1);
+  assert.deepEqual((await savedMarks(s))[id], { name: '고친 이름', starred: false, revision: 3 });
+});
+
+test('옛 표시의 번호는 0부터 시작하고, 다른 버전에서 추가한 칸도 유지한다', async t => {
+  const s = await setup(t), [{ id }] = await pastRows(s);
+  const dir = path.join(s.dirs.history, P, 'marks');
+  const legacy = { name: '이전 이름', starred: true };
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, Q + '.json'), JSON.stringify({ [id]: { ...legacy, extra: '옛 칸' } }));
+  const note = await mark(s, { next: legacy });
+  await s.take();
+  assert.equal((await s.results()).get(note.id).markRevision, 0);
+  assert.deepEqual((await savedMarks(s))[id], { ...legacy, extra: '옛 칸', revision: 0 });
+  await s.projectStore.editHistory(P, Q, id, { starred: false });
+  assert.deepEqual((await savedMarks(s))[id], { ...legacy, extra: '옛 칸', starred: false, revision: 1 });
+});
+
+test('핸드폰만 가진 본문을 추가할 때 기존 이름·별표도 보내고, 본문만 저장된 뒤 꺼져도 다시 넣는다', async t => {
+  const s = await setup(t);
+  const name = '내가 남긴 글';
+  const a = await mark(s, { content: PHONE, base: { name, starred: false }, next: { name, starred: true } });
+  const b = await mark(s, { content: PC, snapshotId: 'local-2', base: { name: '첫 이름', starred: true }, next: { name: '새 이름', starred: true } });
+  const dir = path.join(s.dirs.history, P, 'marks'), mkdir = fs.mkdir;
+  const fail = t.mock.method(fs, 'mkdir', async (folder, ...args) => {
+    if (folder === dir) throw Object.assign(new Error('꺼짐'), { status: 423 });
+    return mkdir(folder, ...args);
+  });
+  await assert.rejects(s.take(), { status: 423 });
+  fail.mock.restore();
+  assert.deepEqual(await s.past(), [FIRST, PHONE]);
+  assert.equal(await s.take(s.open().phone), 2);
+  const results = await s.results();
+  for (const note of [a, b]) {
+    const row = results.get(note.id);
+    assert.equal(row.result, 'applied');
+    assert.deepEqual(row.mark, { id: note.snapshotId, ...note.next });
+    assert.equal(row.markRevision, 1);
+  }
+  assert.deepEqual(await s.past(), [FIRST, PHONE, PC]);
+});
+
+test('지난 글의 이름과 별표를 바꿔도 지원서 본문, 수정 시각, 원래 기록은 바뀌지 않는다', async t => {
+  const s = await setup(t), before = await s.project(), [first] = await pastRows(s);
+  const file = path.join(s.dirs.history, P, Q + '.jsonl'), raw = await fs.readFile(file, 'utf8');
+  const note = await mark(s, { next: { name: '  검토 전  ', starred: true } });
+  assert.equal(await s.take(), 1);
+  const row = (await s.results()).get(note.id);
+  assert.equal(row.result, 'applied');
+  assert.equal(Object.hasOwn(row, 'addressed'), false);
+  assert.deepEqual(row.mark, { id: first.id, name: '검토 전', starred: true });
+  assert.equal((await s.phone.state()).historyAt, row.t);
+  assert.deepEqual(await pastRows(s), [{ ...first, name: '검토 전', starred: true }]);
+  assert.equal(await s.take(s.open().phone), 0);
+  await mark(s, { base: { name: '검토 전', starred: true }, next: plainMark });
+  await s.take();
+  assert.deepEqual(await pastRows(s), [first]);
+  assert.equal(await fs.readFile(file, 'utf8'), raw);
+  assert.deepEqual(await s.project(), before);
+});
+
+test('핸드폰에만 있는 지난 글은 한 번만 추가하고 번호가 겹쳐도 다른 글의 표시를 바꾸지 않는다', async t => {
+  const s = await setup(t), [first] = await pastRows(s);
+  const a = await mark(s, { content: FIRST + ' ', snapshotId: first.id });
+  const b = await mark(s, { content: FIRST + '\n' });
+  assert.equal(await s.take(), 2);
+  const [line, space, original] = await pastRows(s), results = await s.results();
+  assert.deepEqual(original, first);
+  assert.deepEqual([line.id, line.content, space.content], ['local-1', FIRST + '\n', FIRST + ' ']);
+  assert.notEqual(space.id, first.id);
+  for (const [h, note] of [[space, a], [line, b]]) {
+    assert.equal(h.type, 'phone');
+    assert.deepEqual(results.get(note.id).mark, { id: h.id, name: '검토 전', starred: true });
+  }
+  await mark(s, { content: FIRST + ' ', snapshotId: 'another' });
+  await s.take(s.open().phone);
+  assert.deepEqual(await pastRows(s), [line, space, first]);
+  assert.equal(await s.content(), FIRST);
+});
+
+test('지난 글 이름을 양쪽에서 고쳤으면 PC 이름을 지키고, 독립적으로 바꾼 별표는 합친다', async t => {
+  const s = await setup(t), [first] = await pastRows(s);
+  await s.projectStore.editHistory(P, Q, first.id, { name: 'PC에서 붙인 이름' });
+  const conflict = await mark(s);
+  await s.take();
+  const row = (await s.results()).get(conflict.id);
+  assert.deepEqual([row.result, row.reason, row.mark],
+    ['chosen', 'changed', { id: first.id, name: 'PC에서 붙인 이름', starred: true }]);
+  const again = await mark(s, { base: { name: 'PC에서 붙인 이름', starred: false }, next: { name: '검토 후', starred: false } });
+  await s.take();
+  const [entry] = await pastRows(s);
+  assert.deepEqual([entry.name, entry.starred], ['검토 후', true]);
+  assert.equal((await s.results()).get(again.id).result, 'applied');
+  assert.deepEqual((await s.phone.state()).asks, []);
+});
+
+test('PC에 남아 있는 다른 표시와 옛 중복 기록은 이름을 바꿔도 사라지지 않는다', async t => {
+  const s = await setup(t), [first] = await pastRows(s);
+  const dir = path.join(s.dirs.history, P), marks = path.join(dir, 'marks', Q + '.json');
+  const old = { id: 'duplicate', t: first.t + 1, content: FIRST, type: 'manual', label: '처음' };
+  await fs.appendFile(path.join(dir, Q + '.jsonl'), JSON.stringify(old) + '\n');
+  await fs.mkdir(path.dirname(marks));
+  await fs.writeFile(marks, JSON.stringify({ [first.id]: { info: '기존 표시' }, other: { name: '다른 기록' } }));
+  const note = await mark(s, { base: { name: '처음', starred: false }, snapshotId: old.id });
+  assert.equal(await s.take(), 1);
+  assert.equal((await s.results()).get(note.id).mark.id, first.id);
+  assert.deepEqual(await s.past(), [FIRST, FIRST]);
+  assert.deepEqual(JSON.parse(await fs.readFile(marks, 'utf8')), {
+    [first.id]: { ...note.next, info: '기존 표시', revision: 1 }, other: { name: '다른 기록' },
+  });
+});
+
+test('핸드폰이 PC 결과를 확인할 때 빈 표시와 수동 기록의 원래 이름도 표시 파일에 있다', async t => {
+  const s = await setup(t), [first] = await pastRows(s);
+  const { entry } = await s.projectStore.recordHistory(P, Q, { type: 'manual', content: PHONE, label: '첫 이름' });
+  const a = await mark(s, { base: { name: '다른 이름', starred: false }, next: plainMark });
+  const b = await mark(s, { content: PHONE, next: { name: '첫 이름', starred: false } });
+  assert.equal(await s.take(), 2);
+  const saved = JSON.parse(await fs.readFile(path.join(s.dirs.history, P, 'marks', Q + '.json'), 'utf8'));
+  const results = await s.results();
+  for (const [id, note] of [[first.id, a], [entry.id, b]]) {
+    assert.deepEqual(saved[id], { ...note.next, revision: 0 });
+    assert.deepEqual(results.get(note.id).mark, { id, ...note.next });
+    assert.equal(results.get(note.id).markRevision, 0);
+  }
+});
+
+test('지난 글 쪽지가 먼저 와도 새 문항을 기다리고, 처리 결과를 적기 전에 꺼졌어도 중복하지 않는다', async t => {
+  const s = await setup(t), create = 'new-question-1', qid = 'new-question';
+  const note = await mark(s, { after: create, questionId: qid, content: PHONE });
+  assert.equal(await s.take(), 0);
+  await s.send({ id: create, kind: 'question.create', projectId: P, questionId: qid, next: { id: qid, content: PC } });
+  const crash = s.open(store => !store.applyPhoneMark ? store : {
+    ...store,
+    async applyPhoneMark(...args) {
+      await store.applyPhoneMark(...args);
+      throw Object.assign(new Error('꺼짐'), { status: 423 });
+    },
+  });
+  await assert.rejects(s.take(crash.phone), { status: 423 });
+  assert.equal(await s.take(s.open().phone), 1);
+  const entries = await s.projectStore.listHistory(P, qid);
+  assert.deepEqual(entries.map(e => e.content), [PHONE, PC]);
+  assert.equal((await s.project()).questions.at(-1).content, PC);
+  const { result, mark: saved, markRevision } = (await s.results()).get(note.id);
+  assert.deepEqual([result, saved], ['applied', { id: note.snapshotId, ...note.next }]);
+  assert.equal(markRevision, 1);
+});
+
+test('없는 문항은 되살리지 않고 잘못된 지난 글 쪽지는 처리하지 않는다', async t => {
+  const s = await setup(t), before = await pastRows(s);
+  const missing = await mark(s, { questionId: 'removed' }), gone = await mark(s, { projectId: 'other' });
+  const invalid = [{ snapshotId: '../bad' }, { questionId: '../bad' }, { projectId: '' }, { content: 7 }, { base: {} },
+    { next: { name: '가'.repeat(101), starred: false } }, { next: { name: '이름', starred: 1 } },
+    { next: { ...plainMark, content: '다른 글' } }, { kind: 'history.update' }];
+  for (const variant of invalid) await mark(s, variant);
+  assert.equal(await s.take(), 2);
+  const results = await s.results();
+  for (const note of [missing, gone]) assert.equal(results.get(note.id).reason, 'gone');
+  assert.equal((await s.phone.state()).unread, invalid.length);
+  assert.deepEqual(await pastRows(s), before);
+  assert.deepEqual(await s.projectStore.listHistory(P, 'removed'), []);
+  assert.equal(await s.projectStore.readProject('other'), null);
+});
+
 test('제출한 지원서의 답변은 바꾸지 않고 핸드폰 글을 보관해 보여 준다', async t => {
   const s = await setup(t);
   await s.projectStore.updateProject(P, { ...await s.project(), status: 'submitted' });
@@ -298,13 +489,13 @@ test('소재와 스펙: 사진 줄이 빠지면 묻고, 나머지는 넣으며 �
   const tag = await s.send({ kind: 'material.update', itemId: 'm1', base: { tags: ['끈기'], situation: '상황', situationRich: null },
     next: { tags: ['끈기', '빵'], situation: '고친 상황', situationRich: null } });
   await s.send({ kind: 'spec.create', itemId: 's1', base: null, next: { id: 's1', kind: 'lang', name: '고양이어 능력시험', score: '3급' } });
-  await s.send({ kind: 'spec.create', itemId: 's1', base: null, next: { id: 's1', name: '덮으면 안 됨' } });
+  const duplicate = await s.send({ kind: 'spec.create', itemId: 's1', base: null, next: { id: 's1', name: '덮으면 안 됨' } });
   await s.take();
   let [m] = await s.lists.readList('materials');
   assert.deepEqual([m.notes, m.notesRich, m.tags, m.situation], [photo, rich, ['끈기', '빵'], '고친 상황']);
   assert.deepEqual((await s.lists.readList('specs')).map(x => x.name), ['고양이어 능력시험']);
   const { asks, recent } = await s.phone.state();
-  assert.deepEqual(asks.map(a => [a.id, a.reason]), [[cut.id, 'photo']]);
+  assert.deepEqual(asks.map(a => [a.id, a.reason]), [[cut.id, 'photo'], [duplicate.id, 'both']]);
   assert.deepEqual(recent.filter(r => r.id === tag.id).map(r => [r.field, r.now, r.want, r.undo]),
     [['tags', ['끈기'], ['끈기', '빵'], true], ['situation', '상황', '고친 상황', true]]);
   for (const field of ['tags', 'situation']) await s.phone.undo({ id: tag.id, field });
@@ -312,6 +503,191 @@ test('소재와 스펙: 사진 줄이 빠지면 묻고, 나머지는 넣으며 �
   assert.deepEqual([m.tags, m.situation], [['끈기'], '상황']);
   await assert.rejects(s.phone.undo({ id: tag.id, field: 'tags' }), { status: 409 });
   assert.equal(await s.take(s.open().phone), 0); // 되돌린 글을 다시 넣지 않는다
+});
+
+test('다른 폴더를 연결해 같은 번호로 온 소재와 스펙은 서로 다른 칸만 묻고 두 글을 남긴다', async t => {
+  const s = await setup(t), photo = '함께한 일\n[[사진: 빵.png|50%]]', rich = { v: 2 };
+  const m = { id: 'm1', title: '빵집', notes: photo, notesRich: { v: 1 }, tags: ['빵'], extra: 'PC의 칸' };
+  const spec = { id: 's1', kind: 'lang', name: '고양이어', score: '3급', details: { x: 1 } };
+  await s.lists.saveList('materials', { list: [m] });
+  await s.lists.saveList('specs', { list: [spec] });
+  const a = await s.send({ kind: 'material.create', itemId: m.id, next: { ...m, notes: '새 메모', notesRich: rich, extra: '다른 칸' } });
+  const b = await s.send({ kind: 'spec.create', itemId: spec.id, next: { ...spec, score: '1급', updatedAt: 42 } });
+  const same = await s.send({ kind: 'spec.create', itemId: spec.id, next: { ...spec, updatedAt: 43 } });
+  assert.equal(await s.take(), 3);
+  assert.deepEqual(await s.lists.readList('materials'), [m]);
+  assert.deepEqual(await s.lists.readList('specs'), [spec]);
+  const rows = await s.results();
+  assert.deepEqual([a, b, same].map(n => [rows.get(n.id).result, rows.get(n.id).existed]),
+    [['kept', true], ['kept', true], ['applied', true]]);
+  assert.deepEqual((await s.phone.state()).asks.map(x => [x.id, x.field, x.reason, x.now, x.want]),
+    [[a.id, 'notes', 'photo', photo, '새 메모'], [b.id, 'score', 'both', '3급', '1급']]);
+  await s.phone.choose({ id: a.id, field: 'notes', use: 'phone', seen: photo });
+  await s.send({ kind: 'spec.choose', itemId: spec.id, of: b.id, field: 'score', base: '3급', next: '1급', use: 'now' });
+  await s.take();
+  const [saved] = await s.lists.readList('materials');
+  assert.deepEqual([saved.notes, saved.notesRich, saved.extra], ['새 메모', rich, 'PC의 칸']);
+  assert.deepEqual(await s.lists.readList('specs'), [spec]);
+  const { asks, recent } = await s.phone.state();
+  assert.deepEqual(asks, []);
+  assert.deepEqual(recent.map(r => [r.use, r.now, r.want]), [['now', '3급', '1급'], ['phone', photo, '새 메모']]);
+  assert.equal(await s.take(s.open().phone), 0);
+});
+
+test('같은 문항으로 새 글이 오면 답변을 수정 기록에 남기고 나중에 고친 글만 묻는다', async t => {
+  const s = await setup(t, { question: { comments: [{ id: 'c1', text: 'PC 메모' }], extra: '추가 칸' } });
+  const before = await s.project();
+  const q = await s.send({ kind: 'question.create', projectId: P, questionId: Q,
+    next: { id: Q, content: PHONE, title: '지원 동기', status: 'done', extra: '다른 칸' } });
+  await s.take();
+  assert.deepEqual(await s.project(), before);
+  assert.deepEqual((await s.results()).get(q.id).keep, ['content']);
+  assert.ok((await s.past()).includes(PHONE));
+  const next = await s.answer(PHONE, PHONE + ' 다음 글.', { after: q.id });
+  await s.take();
+  assert.deepEqual((await s.phone.state()).asks.map(a => a.id), [next.id]);
+  assert.equal((await s.results()).get(q.id).result, 'chosen');
+  await s.type(PC);
+  await assert.rejects(s.phone.choose({ id: next.id, field: 'content', use: 'phone', seen: FIRST }), { status: 409 });
+  assert.equal((await s.project()).questions[0].extra, '추가 칸');
+});
+
+test('같은 지원서를 다시 받으면 기존 문항을 보존하고 새 문항을 붙인 뒤 지원서와 문항을 따로 고른다', async t => {
+  const s = await setup(t, { project: { archivedAt: 1234, pinned: true, extra: 'PC 고유 칸' } });
+  const pc = await s.project(), extra = { id: 'q3', title: '다짐', content: '매일 적겠습니다.', custom: 78 };
+  const sent = await s.send({ kind: 'project.create', projectId: P, next: {
+    ...pc, extra: '다른 칸', role: '반죽', archivedAt: null, pinned: false,
+    questions: [{ ...pc.questions[0], content: PHONE }, extra],
+  } });
+  assert.equal(await s.take(), 1);
+  const rows = await s.results(), parent = rows.get(sent.id);
+  assert.equal(parent.existed, true);
+  assert.deepEqual(parent.keep, ['role']);
+  assert.deepEqual(parent.questions.map(q => q.questionId), [Q, extra.id]);
+  const [q, added] = parent.questions.map(child => rows.get(child.id));
+  assert.match(q.id, /^child-[0-9a-f]{32}$/);
+  assert.deepEqual([q.result, q.kind, q.questionId, q.keep, q.existed], ['kept', 'question.create', Q, ['content'], true]);
+  assert.deepEqual([added.result, added.kind, added.questionId], ['applied', 'question.create', extra.id]);
+  const now = await s.project();
+  assert.deepEqual(now.questions, [...pc.questions, extra]);
+  assert.deepEqual([now.role, now.archivedAt, now.pinned, now.extra], [pc.role, 1234, true, 'PC 고유 칸']);
+  // 핸드폰에서 추가한 문항을 보기 전에 PC에서 두 번째 문항을 편집했다.
+  pc.questions[1].content = '둘째 답변을 고쳤습니다.';
+  assert.ok(await s.phone.rebaseProject(pc, 'open-window'));
+  assert.deepEqual(pc.questions.map(q => q.id), [Q, 'q2', 'q3']);
+  assert.equal(pc.questions[1].content, '둘째 답변을 고쳤습니다.');
+  assert.equal(await s.take(s.open().phone), 0);
+  assert.deepEqual((await s.phone.state()).asks.map(a => a.field).sort(), ['content', 'role']);
+  await s.phone.choose({ id: sent.id, field: 'role', use: 'now', seen: pc.role });
+  await s.send({ kind: 'question.choose', of: q.id, projectId: P, questionId: Q, field: 'content', use: 'phone', base: FIRST, next: PHONE });
+  await s.take();
+  assert.equal(await s.content(), PHONE);
+  assert.deepEqual((await s.results()).get(sent.id).questions, parent.questions);
+  assert.deepEqual((await s.phone.state()).asks, []);
+  assert.ok((await s.past()).includes(FIRST) && (await s.past()).includes(PHONE));
+});
+
+test('같은 지원서의 문항을 처리하다가 꺼져도 처리 번호와 본문이 한 번씩 남는다', async t => {
+  for (let point = 1; point < 12; point++) {
+    const s = await setup(t), crash = crashing(point), pc = await s.project();
+    const n = await s.send({ kind: 'project.create', projectId: P, next: { ...pc,
+      questions: [{ ...pc.questions[0], content: PHONE }, pc.questions[1], { id: 'q3', content: '추가한 글' }] } });
+    await s.take(s.open(crash.wrap).phone).catch(e => assert.equal(e.status, 423));
+    if (!crash.reached()) { assert.ok(point > 4); break; }
+    await s.take(s.open().phone);
+    const rows = await s.results(), parent = rows.get(n.id);
+    assert.deepEqual(parent.questions.map(q => q.questionId), [Q, 'q3']);
+    assert.equal(rows.size, 3);
+    assert.deepEqual((await s.project()).questions.map(q => q.id), [Q, 'q2', 'q3']);
+    assert.deepEqual((await s.phone.state()).asks.map(a => a.want), [PHONE]);
+    assert.equal((await s.past()).filter(x => x === PHONE).length, 1);
+  }
+});
+
+test('제출한 지원서에 같은 번호로 온 문항은 바꾸거나 추가하지 않고 보관한다', async t => {
+  const s = await setup(t, { project: { status: 'submitted' } });
+  const before = await s.project();
+  const n = await s.send({ kind: 'project.create', projectId: P, next: { ...before,
+    questions: [{ ...before.questions[0], content: PHONE }, { id: 'q3', content: '새 답변' }] } });
+  await s.take();
+  assert.deepEqual(await s.project(), before);
+  const rows = await s.results(), [q, added] = rows.get(n.id).questions.map(v => rows.get(v.id));
+  assert.deepEqual([q.result, q.reason, added.result, added.reason], ['kept', 'submitted', 'kept', 'gone']);
+  assert.ok((await s.past()).includes(PHONE));
+  assert.ok((await s.projectStore.readHistory(P, 'q3')).some(r => r.content === '새 답변'));
+  await assert.rejects(s.phone.choose({ id: q.id, field: 'content', use: 'phone', seen: FIRST }), { status: 409 });
+});
+
+async function incomingCopy(s, note) {
+  const dir = path.join(s.dirs.history, 'phone-notes', 'before');
+  const files = await Promise.all((await fs.readdir(dir)).map(name => fs.readFile(path.join(dir, name), 'utf8')));
+  const rows = files.flatMap(f => f.trim().split('\n')).map(line => JSON.parse(line)).filter(r => r.id === note.id);
+  assert.equal(rows.length, 1);
+  return rows[0].incoming;
+}
+
+test('같은 번호의 지원서가 휴지통에 있으면 원본을 되살리지 않고 핸드폰의 문항까지 별도로 보관한다', async t => {
+  const s = await setup(t), pc = await s.project();
+  const key = await s.projectStore.deleteProject(P);
+  const incoming = { ...pc, questions: [{ id: Q, content: PHONE, extra: '핸드폰 칸' }], extra: 17 };
+  const note = await s.send({ kind: 'project.create', projectId: P, next: incoming });
+  const crash = crashing(2);
+  await assert.rejects(s.take(s.open(crash.wrap).phone), { status: 423 });
+  await s.take(s.open().phone);
+  assert.equal(await s.project(), null);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(s.dirs.trash, key), 'utf8')), pc);
+  const r = (await s.results()).get(note.id);
+  assert.deepEqual([r.result, r.existed, r.reason], ['applied', true, 'gone']);
+  const versions = await s.projectStore.listProjectVersions(P);
+  assert.equal(versions.filter(v => v.type === 'conflict-mine').length, 1);
+  await s.trash.purgeItem('project', key);
+  assert.deepEqual(await incomingCopy(s, note), incoming);
+  assert.equal(await s.take(), 0);
+  assert.equal(await s.project(), null);
+});
+
+for (const type of ['material', 'spec']) test('같은 번호의 ' + (type === 'material' ? '소재가' : '스펙이') + ' 휴지통에 있어도 핸드폰의 새 글을 보관한다', async t => {
+  const s = await setup(t), k = type + 's';
+  const item = { id: 'old', notes: '예전 기록', notesRich: { v: 1 } };
+  const { version } = await s.lists.saveList(k, { list: [item] });
+  await s.lists.saveList(k, { base: version, list: [] });
+  const next = { ...item, notes: '핸드폰에서 고친 기록', notesRich: { v: 2 }, extra: [3] };
+  const note = await s.send({ kind: type + '.create', itemId: item.id, next });
+  await s.take();
+  assert.deepEqual(await s.lists.readList(k), []);
+  const [deleted] = await s.lists.readTrashList(k);
+  assert.deepEqual(deleted[type], item);
+  const r = (await s.results()).get(note.id);
+  assert.deepEqual([r.result, r.existed, r.reason], ['applied', true, 'gone']);
+  await s.trash.purgeItem(type, s.lists.trashKey(k, deleted));
+  assert.deepEqual(await incomingCopy(s, note), next);
+  assert.equal(await s.take(), 0);
+});
+
+test('같은 본문에서 다른 서식과 모르는 칸은 글 고르기로 보내지 않고 양쪽 모두 보관한다', async t => {
+  const s = await setup(t);
+  const m = { id: 'm1', notes: '같은 메모', notesRich: { v: 1 }, custom: 1 };
+  await s.lists.saveList('materials', { list: [m] });
+  const next = { ...m, notesRich: { v: 2 }, custom: 2 };
+  const n = await s.send({ kind: 'material.create', itemId: m.id, next });
+  const q = await s.send({ kind: 'question.create', projectId: P, questionId: Q, next: { id: Q, content: FIRST, custom: 2 } });
+  await s.take();
+  assert.deepEqual(await s.lists.readList('materials'), [m]);
+  assert.deepEqual((await s.phone.state()).asks, []);
+  assert.deepEqual(await incomingCopy(s, n), next);
+  assert.deepEqual(await incomingCopy(s, q), q.next);
+});
+
+test('한 지원서 안의 문항 번호가 중복되거나 본문 형식이 틀리면 어느 문항도 먼저 넣지 않는다', async t => {
+  const s = await setup(t), before = await s.project();
+  const fresh = { id: 'q3', content: '새 문항입니다.' };
+  for (const bad of [{ id: 'q3', content: PHONE }, { id: 'q4', content: { text: PHONE } }]) {
+    await s.send({ kind: 'project.create', projectId: P, next: { ...before, questions: [fresh, bad] } });
+  }
+  assert.equal(await s.take(), 0);
+  assert.equal((await s.phone.state()).unread, 2);
+  assert.equal((await s.results()).size, 0);
+  assert.deepEqual(await s.project(), before);
 });
 
 test('되돌리기: 답변은 넣기 전으로 돌아가고, 그 뒤에 새로 쓴 글이 있으면 되돌리지 않는다', async t => {
@@ -421,6 +797,79 @@ test('열려 있던 창의 목록 저장도 핸드폰에서 고친 소재를 덮
 // ---------- 핸드폰에서 버리기 · 되돌리기 ----------
 const trashed = async s => (await s.trash.listTrash());
 const whole = async s => ({ kind: 'project.trash', projectId: P, base: await s.project() });
+
+const archive = (s, before, after) => s.send({ kind: 'project.update', projectId: P,
+  base: { archivedAt: before }, next: { archivedAt: after } });
+
+test('고정만 바꿔도 열린 창에 알리고 고정 해제 값과 이전 형식의 빈 칸을 읽는다', async t => {
+  const s = await setup(t);
+  for (const [before, after] of [[null, true], [true, false], [false, true], [true, null]]) {
+    const note = await s.send({ kind: 'project.update', projectId: P, base: { pinned: before }, next: { pinned: after } });
+    assert.equal(await s.take(), 1);
+    assert.equal((await s.project()).pinned, after ?? false);
+    const { projectAt, recent, asks } = await s.phone.state();
+    assert.deepEqual([projectAt, recent, asks], [(await s.results()).get(note.id).t, [], []]);
+  }
+});
+
+test('핸드폰에서 지원서를 보관하거나 꺼내도 고정과 작성 상태, 열어 둔 창의 입력은 유지된다', async t => {
+  const s = await setup(t, { project: { pinned: true, status: 'hold' } });
+  const opened = await s.project(), at = Date.now();
+  await archive(s, null, at);
+  assert.equal(await s.take(), 1);
+  assert.equal((await s.project()).archivedAt, at);
+  opened.questions[0].content = PC;
+  const saved = await s.phone.rebaseProject(opened, 'window');
+  saved((await s.projectStore.updateProject(P, opened)).updatedAt);
+  assert.equal((await s.project()).archivedAt, at);
+  await archive(s, at, null);
+  assert.equal(await s.take(), 1);
+  const p = await s.project();
+  assert.deepEqual([p.archivedAt, p.pinned, p.status, p.questions[0].content], [null, true, 'hold', PC]);
+  assert.deepEqual((await s.phone.state()).asks, []);
+  assert.ok((await s.phone.state()).projectAt > 0);
+});
+
+test('양쪽이 보관 시각을 바꾸면 PC의 위치를 유지하고, 핸드폰의 다른 변경은 반영한다', async t => {
+  const s = await setup(t, { project: { archivedAt: 222 } });
+  await s.send({ kind: 'project.update', projectId: P,
+    base: { archivedAt: 111, memo: '' }, next: { archivedAt: null, memo: '정리한 메모' } });
+  await s.take();
+  const p = await s.project();
+  assert.deepEqual([p.archivedAt, p.memo], [222, '정리한 메모']);
+  assert.deepEqual((await s.phone.state()).asks, []);
+  for (const bad of [0, -1, 0.25, '123', '', false, Number.MAX_SAFE_INTEGER]) await archive(s, 222, bad);
+  await archive(s, false, 300);
+  assert.equal(await s.take(), 0);
+  assert.equal((await s.phone.state()).unread, 8);
+  assert.deepEqual(await s.project(), p);
+});
+
+test('PC에서 보관하거나 꺼낸 뒤 도착한 예전 삭제 요청은 휴지통으로 보내지 않는다', async t => {
+  for (const [before, after] of [[null, 100], [100, null], [100, 200]]) {
+    const s = await setup(t, { project: { archivedAt: before } }), note = await s.send(await whole(s));
+    await s.projectStore.updateProject(P, { ...await s.project(), archivedAt: after });
+    await s.take();
+    assert.equal((await s.project()).archivedAt, after);
+    assert.deepEqual((await trashed(s)).projects, []);
+    assert.equal((await s.results()).get(note.id).reason, 'changed');
+  }
+  const s = await setup(t, { project: { archivedAt: 100 } });
+  await s.send(await whole(s));
+  await s.take();
+  assert.equal(await s.project(), null);
+});
+
+test('핸드폰에서 버리는 동안 PC 창에서 보관하면 저장 시 지원서를 되살린다', async t => {
+  const s = await setup(t), opened = await s.project(), note = await s.send(await whole(s));
+  await s.take();
+  opened.archivedAt = Date.now();
+  await s.phone.rebaseProject(opened, 'window');
+  await s.projectStore.updateProject(P, opened);
+  assert.equal((await s.project()).archivedAt, opened.archivedAt);
+  assert.equal((await s.results()).get(note.id).reason, 'changed');
+  assert.deepEqual((await trashed(s)).projects, []);
+});
 
 test('핸드폰에서 버린 지원서는 PC에서도 휴지통으로 가고, 되돌리면 글과 기록이 그대로 돌아온다', async t => {
   const s = await setup(t), before = await s.project();
@@ -750,8 +1199,29 @@ test('서버: 연동한 뒤에만 핸드폰 글을 넣고, 열려 있던 창의 
   assert.equal((await api('GET', '/phone')).recent[0].act, 'returned');
   assert.equal((await api('GET', route)).questions[0].content, PHONE);
 
+  // 핸드폰의 보관 위치와 수정 기록 표시는 연결을 끊은 뒤에도 로컬에 남아야 한다.
+  const archivedAt = Date.now(), historyPath = `${route}/history/${q1.id}`;
+  for (const note of [
+    { kind: 'project.update', base: { archivedAt: null }, next: { archivedAt } },
+    { kind: 'history.mark', addressed: true, questionId: q1.id, snapshotId: 'phone-only', content: '오래된 초안', base: plainMark,
+      next: { name: '첫 초안', starred: true } },
+  ]) {
+    const id = (++n).toString(16).padStart(24, '0');
+    await fs.writeFile(path.join(box, `note-${1_800_000_000_000 + n}-${id}.json`), JSON.stringify({
+      app: 'Jasoseorab', version: 1, folderId, id, projectId: made.id, at: 1_800_000_000_000 + n, ...note,
+    }));
+  }
+  const state = await api('GET', '/phone');
+  assert.equal(state.unread, 0);
+  assert.ok(state.historyAt > state.projectAt && state.projectAt > 0);
+  assert.equal((await api('GET', route)).archivedAt, archivedAt);
+  const [firstDraft] = await api('GET', historyPath);
+  assert.deepEqual([firstDraft.name, firstDraft.starred, firstDraft.content], ['첫 초안', true, '오래된 초안']);
+
   // 연동을 끊어도 넣은 글과 기록이 이 컴퓨터에 함께 남는다. 그 뒤에 온 글은 넣지 않는다.
   await api('POST', '/sync/disconnect', {});
+  assert.equal((await api('GET', route)).archivedAt, archivedAt);
+  assert.deepEqual((await api('GET', historyPath))[0], firstDraft);
   await send(folderId, q1, PHONE, '끊은 뒤에 온 글');
   assert.deepEqual((await api('GET', '/projects'))[0].questions.map(q => q.content), [PHONE, '핸드폰에서 고친 둘째']);
   assert.ok((await fs.readdir(path.join(dataDir, 'history', 'phone-notes'))).length);

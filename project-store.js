@@ -9,6 +9,8 @@ const JasoDeadline = require('./public/deadline');
 const { readJSON, writeJSONAtomic, newId, safeId, ID_RE, httpError, stamp, createDailyBackup } = require('./data-files');
 
 const AUTO_SNAPSHOT_GAP_MS = 3 * 60 * 1000;
+const validArchiveTime = value => value === null ||
+  (Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime()));
 
 // 경로와 마지막 기록 캐시의 수명을 일치시킨다. 동기화 폴더를 바꿀 때마다 새 저장소를 만든다.
 // 쓰기 순서와 연동 잠금은 호출하는 서버의 serial()에서 다룬다.
@@ -59,12 +61,12 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     return { byContent, ids };
   }
 
-  // 이름과 별표만 별도 파일에 보관한다. 본문·저장 시각·구버전의 추가 전용 기록은 건드리지 않는다.
+  // 이름과 별표의 변경은 별도 파일에 보관한다. 본문·저장 시각·구버전의 추가 전용 기록은 건드리지 않는다.
   const marksFile = (pid, qid) => path.join(dirs.history, safeId(pid), 'marks', safeId(qid) + '.json');
 
   function markedEntry(row, marks) {
     const mark = Object.hasOwn(marks, row.id) ? marks[row.id] : null;
-    const name = mark?.name ?? row.name;
+    const name = mark?.name ?? row.name ?? '';
     return { ...row, name, starred: mark?.starred === true, label: row.type === 'manual' ? name : row.label };
   }
 
@@ -74,16 +76,25 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     return [...byContent.values()].reverse().map(row => markedEntry(row, marks));
   }
 
-  async function saveMark(pid, qid, row, changes) {
+  async function saveMark(pid, qid, row, changes, phoneMarks) {
     const file = marksFile(pid, qid);
-    const marks = await readJSON(file, {});
+    const marks = phoneMarks ?? await readJSON(file, {});
     const entry = markedEntry(row, marks);
     const name = changes.name?.trim() ?? entry.name;
     const starred = changes.starred ?? entry.starred;
-    if (name === entry.name && starred === entry.starred) return entry;
-    const next = { ...marks, [entry.id]: { name, starred } };
+    // PC에서 표시를 다시 원래 값으로 돌려도 핸드폰이 옛 파일과 구별할 수 있도록 기록별로 센다.
+    const saved = Object.hasOwn(marks, entry.id) ? marks[entry.id] : null;
+    const previous = Number.isSafeInteger(saved?.revision) && saved.revision >= 0 ? saved.revision : 0;
+    const changed = name !== entry.name || starred !== entry.starred;
+    // 핸드폰은 처리 결과와 표시 파일을 함께 확인한다. 같은 값이라도 표시가 없으면 만들어 둔다.
+    if (!changed && (!phoneMarks || (saved?.name === name && saved.starred === starred && saved.revision === previous))) {
+      return { entry, revision: previous };
+    }
+    const revision = changed ? previous + 1 : previous;
+    if (!Number.isSafeInteger(revision)) throw httpError(409, '수정 기록의 표시 번호를 확인해 주세요.');
+    const next = { ...marks, [entry.id]: { ...saved, name, starred, revision } };
     await writeJSONAtomic(file, next);
-    return markedEntry(row, next);
+    return { entry: markedEntry(row, next), revision };
   }
 
   async function editHistory(pid, qid, id, changes) {
@@ -97,7 +108,29 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const { byContent } = await historyIndex(pid, qid);
     const row = [...byContent.values()].find(h => h.id === id);
     if (!row) throw httpError(404, '없는 수정 기록입니다.');
-    return saveMark(pid, qid, row, changes);
+    return (await saveMark(pid, qid, row, changes)).entry;
+  }
+
+  // 같은 글도 핸드폰과 PC에서 따로 기록하면 번호가 다르다. 줄바꿈과 공백까지 같은 본문을 찾는다.
+  async function applyPhoneMark(pid, qid, { id: noteId, snapshotId, content, base, next }) {
+    const index = await historyIndex(pid, qid);
+    const marks = await readJSON(marksFile(pid, qid), {});
+    let row = index.byContent.get(content);
+    if (!row) {
+      const id = index.ids.has(snapshotId) || Object.hasOwn(marks, snapshotId) ? newId() : snapshotId;
+      row = await appendSnap(pid, qid, { id, type: 'phone', label: '핸드폰에서 보관한 글', content, sourceNote: noteId }, index);
+    }
+    // 핸드폰에만 있던 기록은 기존 이름과 별표도 함께 가져온다. 본문 저장 직후 꺼졌을 때도 같다.
+    const initial = row.sourceNote === noteId && !Object.hasOwn(marks, row.id);
+    const current = markedEntry(row, marks), changes = {};
+    let conflict = false;
+    for (const field of ['name', 'starred']) {
+      if (current[field] === next[field] || (!initial && base[field] === next[field])) continue;
+      if (initial || current[field] === base[field]) changes[field] = next[field];
+      else conflict = true;
+    }
+    const { entry: { id, name, starred }, revision } = await saveMark(pid, qid, row, changes, marks);
+    return { conflict, mark: { id, name, starred }, markRevision: revision };
   }
 
   async function historyStamp(file) {
@@ -310,8 +343,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     if (opts.restore || p.archivedAt === undefined) {
       if (prev?.archivedAt === undefined) delete p.archivedAt;
       else p.archivedAt = prev.archivedAt;
-    } else if (p.archivedAt !== null && (!Number.isSafeInteger(p.archivedAt) || p.archivedAt <= 0 ||
-        !Number.isFinite(new Date(p.archivedAt).getTime()))) {
+    } else if (!validArchiveTime(p.archivedAt)) {
       throw httpError(400, '지원서 보관 시각이 올바르지 않습니다.');
     }
 
@@ -461,7 +493,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const existing = index.byContent.get(content);
     if (existing) {
       // 이름 없는 Ctrl+S는 앞서 붙인 이름을 지우지 않는다.
-      const entry = await saveMark(pid, qid, existing, label ? { name: label } : {});
+      const { entry } = await saveMark(pid, qid, existing, label ? { name: label } : {});
       return { entry, duplicate: true };
     }
     return { entry: await appendSnap(pid, qid, { type, label, content }, index) };
@@ -470,8 +502,8 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   return {
     projectFile, listProjects, brokenProjects, createProject, readProject, updateProject, deleteProject,
     listProjectVersions, readProjectVersion, restoreVersion, recordExport, readHistory, recordHistory, listHistory, editHistory,
-    addHistory: appendSnap, archiveProject,
+    addHistory: appendSnap, applyPhoneMark, archiveProject,
   };
 }
 
-module.exports = { createProjectStore };
+module.exports = { createProjectStore, validArchiveTime };

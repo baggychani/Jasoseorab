@@ -54,7 +54,7 @@ test('150자 중복 이름과 옛 버전의 긴 이름은 내려받기·삭제·
 });
 
 async function fixture(t) {
-  const { api, dataDir } = await startServer(t);
+  const { api, dataDir, url } = await startServer(t);
   const drive = path.join(path.dirname(dataDir), 'Drive');
   await fs.mkdir(drive);
   const target = path.join(drive, 'Jasoseorab');
@@ -62,7 +62,7 @@ async function fixture(t) {
   const connect = (pv, use = 'here', overwrite = false) =>
     api('POST', '/sync/connect', { path: drive, preview: pv.preview, use, overwrite });
   const disconnect = () => api('POST', '/sync/disconnect', {});
-  return { api, dataDir, drive, target, preview, connect, disconnect };
+  return { api, dataDir, url, drive, target, preview, connect, disconnect };
 }
 
 test('일반 projects는 보존하고 전용 폴더만 연결한다. 낯선 파일·변경된 미리보기·잘못된 방향은 거부한다', async t => {
@@ -243,4 +243,70 @@ test('폴더 이름을 바꾼 뒤 예전 경로로 열린 창의 목록 저장�
   await save({ folderId });
   assert.equal(JSON.parse(await fs.readFile(path.join(target, 'materials.json')))[0].title, '소재');
   assert.equal(JSON.parse(await fs.readFile(path.join(path.dirname(dataDir), 'config.json'))).dataDir, target);
+});
+
+test('한 번에 읽은 지원서와 오류 목록에서 형식 오류를 격리하고 이전 조회도 유지한다', async t => {
+  const { api, dataDir } = await startServer(t);
+  const dir = path.join(dataDir, 'projects');
+  const write = (name, content) => fs.writeFile(path.join(dir, name + '.json'), content);
+  const good = [{ id: 'new', updatedAt: 20, questions: [] }, { id: 'old', updatedAt: 10, questions: [{ id: 'q' }] }];
+  for (const p of good) await write(p.id, JSON.stringify(p));
+  await write('old (1)', '충돌 사본은 검사하지 않음');
+  await write('truncated', '{');
+  await write('empty', 'null');
+  await write('mismatch', JSON.stringify(good[0]));
+  await write('wrong', JSON.stringify({ id: 'wrong', questions: [null] }));
+  await write('repeated', JSON.stringify({ id: 'repeated', questions: [{ id: 'q' }, { id: 'q' }] }));
+  const { projects, info } = await api('GET', '/projects?state=1');
+  assert.deepEqual(projects, good);
+  assert.equal(info.dataDir, dataDir);
+  assert.deepEqual(info.broken.toSorted(), ['empty', 'mismatch', 'repeated', 'truncated', 'wrong'].map(k => 'projects/' + k + '.json'));
+  assert.deepEqual(await api('GET', '/projects'), projects);
+  assert.deepEqual((await api('GET', '/info')).broken, info.broken);
+  await write('wrong', JSON.stringify({ id: 'wrong', questions: [] }));
+  const next = await api('GET', '/projects?state=1');
+  assert.equal(next.projects.length, 3);
+  assert.ok(!next.info.broken.includes('projects/wrong.json'));
+});
+
+test('잘못된 문항 목록을 빈 목록으로 덮어쓰지 않고 본문과 기록을 유지한다', async t => {
+  const { api } = await startServer(t);
+  const p = await api('POST', '/projects', { name: '목록 보호', questions: [{ content: '원래 본문' }] });
+  const route = '/projects/' + p.id, q = p.questions[0], history = route + '/history/' + q.id;
+  const records = await api('GET', history);
+  for (const questions of [undefined, null, {}, [null], [q, q], [{ id: q.id, content: {} }]]) {
+    await assert.rejects(api('PUT', route, { ...p, questions, _pasteRecords: [{ id: 'clip', qid: q.id, content: '붙여넣기' }] }), { status: 400 });
+  }
+  assert.deepEqual(await api('GET', route), p);
+  assert.deepEqual(await api('GET', history), records);
+});
+
+test('폴더를 전환한 뒤 이전 창에서 보낸 지원서 저장·이력 조회·종료 요청은 같은 번호여도 거부한다', async t => {
+  const { api, dataDir, url, preview, connect } = await fixture(t);
+  const project = await api('POST', '/projects', { name: '복사한 지원서', questions: [{ content: '원문' }] });
+  const route = '/projects/' + project.id, history = route + '/history/' + project.questions[0].id;
+  const records = await api('GET', history);
+  const { folderId } = await connect(await preview());
+  const scoped = (method, key, path, body) => fetch(url + '/api' + path, {
+    method, headers: { 'X-Jaso-Folder': encodeURIComponent(key), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  for (const key of ['dir:' + dataDir, 'id:다른 폴더']) {
+    const payload = { ...project, name: '이전 창', _folder: key };
+    for (const response of [
+      await scoped('PUT', key, route + '?force=1', payload),
+      await scoped('GET', key, history),
+      await scoped('DELETE', key, route),
+    ]) {
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).folderChanged, true);
+    }
+    await assert.rejects(api('POST', route, payload), { status: 409 });
+    await assert.rejects(api('POST', history, { type: 'auto', content: '다른 폴더의 글', _folder: key }), { status: 409 });
+  }
+  assert.deepEqual(await api('GET', route), project);
+  assert.deepEqual(await api('GET', history), records);
+  assert.equal((await scoped('GET', 'id:' + folderId, history)).status, 200);
+  const saved = await api('POST', route, { ...project, name: '현재 창', _folder: 'id:' + folderId });
+  assert.equal(saved.name, '현재 창');
+  assert.ok(!('_folder' in saved));
 });

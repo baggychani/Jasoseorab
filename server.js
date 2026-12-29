@@ -11,6 +11,7 @@ const { pickFolder, openFolder } = require('./folder-window');
 const { createAttachmentStore } = require('./attachment-store');
 const { createChatGPT, AiError, CALLBACK_PATH } = require('./chatgpt');
 const { createProjectStore } = require('./project-store');
+const { folderKey } = require('./public/draft-store');
 const { projectPdf } = require('./project-pdf');
 const { createDeviceSync, pruneBackups } = require('./device-sync');
 const { createUpdater, releaseStore } = require('./auto-update');
@@ -235,6 +236,31 @@ async function api(req, res, pathname, query) {
   const force = query.get('force') === '1';
   const parts = pathname.split('/').filter(Boolean).slice(1); // 'api' 제거
 
+  // 다른 창이 자료 폴더를 바꿨으면 이 창의 조회·저장·종료 요청을 새 폴더에 적용하지 않는다.
+  // 이름을 바꾼 연동 폴더는 경로 대신 고유 번호로 확인한다. 이전 창에는 이 정보가 없다.
+  function checkFolder(key) {
+    if (key !== undefined && key !== folderKey(root, sync.folderId)) {
+      const error = httpError(409, '자료 폴더가 바뀌었습니다. 저장하지 못한 글은 원래 폴더에서 복구해 주세요.');
+      error.data = { folderChanged: true };
+      throw error;
+    }
+  }
+  const scope = req.headers['x-jaso-folder'];
+  if (scope !== undefined) {
+    let key;
+    try { key = decodeURIComponent(scope); } catch { throw httpError(400, '자료 폴더 형식 오류'); }
+    checkFolder(key);
+  }
+
+  async function appInfo(broken) {
+    return {
+      dataDir: root, local: LOCAL_DATA, sync: sync.info(), revision: SERVER_REVISION,
+      purgedProjects: [...trash.purgedProjects],
+      trashDays: (await trash.readSettings().catch(() => ({}))).trashDays ?? 30,
+      broken,
+    };
+  }
+
   if (parts[0] === 'project-pdf' && parts.length === 1 && m === 'POST') {
     if (!/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] || '')) throw httpError(415, 'JSON 요청이 필요합니다.');
     const ac = new AbortController();
@@ -252,7 +278,10 @@ async function api(req, res, pathname, query) {
   if (parts[0] === 'projects' && parts.length === 1) {
     if (m === 'GET') {
       await takePhone(); // 앱을 열거나 창으로 돌아올 때 핸드폰에서 고친 글까지 보이게
-      return send(res, 200, await projectStore.listProjects());
+      const { projects, broken } = await projectStore.scanProjects();
+      // 기존 창과 설치 확인 코드는 배열을 받는다. 새 창은 같은 조회에서 폴더와 누락된 파일까지 확인한다.
+      if (query.get('state') === '1') return send(res, 200, { projects, info: await appInfo(broken) });
+      return send(res, 200, projects);
     }
     if (m === 'POST') {
       const body = await readBody(req);
@@ -270,7 +299,8 @@ async function api(req, res, pathname, query) {
       const body = await readBody(req);
       return send(res, 200, await serial(async () => {
         // _window: 핸드폰 글이 함께 저장됐다는 응답을 받으면 최신 지원서를 다시 불러오는 창의 번호
-        const { _window, ...project } = { ...body, id };
+        const { _window, _folder, ...project } = { ...body, id };
+        checkFolder(_folder);
         const merged = typeof _window === 'string' && !force ? await phone.rebaseProject(project, _window) : null;
         const saved = await projectStore.updateProject(id, project, force);
         merged?.(saved.updatedAt);
@@ -308,6 +338,7 @@ async function api(req, res, pathname, query) {
     if (m === 'GET' && parts.length === 4) return send(res, 200, await projectStore.listHistory(pid, qid));
     if (m === 'POST' && parts.length === 4) {
       const body = await readBody(req);
+      checkFolder(body?._folder);
       return send(res, 200, await serial(() => projectStore.recordHistory(pid, qid, body)));
     }
     if (m === 'PUT' && parts.length === 5) {
@@ -468,12 +499,9 @@ async function api(req, res, pathname, query) {
   }
 
   if (parts[0] === 'info' && m === 'GET') {
-    return send(res, 200, {
-      dataDir: root, local: LOCAL_DATA, sync: sync.info(), revision: SERVER_REVISION,
-      purgedProjects: [...trash.purgedProjects],
-      trashDays: (await trash.readSettings().catch(() => ({}))).trashDays ?? 30,
-      broken: await projectStore.brokenProjects(), // 읽을 수 없어서 목록에서 뺀 지원서 파일
-    });
+    // 연결 폴더를 열 수 없는 상태에서도 연동 안내는 제공한다.
+    const { broken } = await projectStore.scanProjects().catch(() => ({ broken: [] }));
+    return send(res, 200, await appInfo(broken));
   }
 
   throw httpError(404, '없는 API');

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const NoteEditor = require('./public/note-editor');
 const { readJSON, writeJSONAtomic, ID_RE, safeId, httpError } = require('./data-files');
+const { validProject } = require('./project-store');
 const { isDeepStrictEqual } = require('node:util');
 const { SPEC_OWNER, MATERIAL_OWNER, freeName, safeFileName, validStoredName } = require('./attachment-store');
 
@@ -52,7 +53,11 @@ function createTrashStore({ root, dirs, projectStore, lists, filesDir, listFiles
 
   async function listTrash() {
     const projects = [], files = [];
-    const names = new Map((await projectStore.listProjects()).map((p) => [p.id, p.name]));
+    // 시작 직후의 보관 기간 검사에서도 이 목록을 쓴다. 휴지통에 첨부가 있는 지원서만 읽는다.
+    const fdir = path.join(dirs.trash, 'files');
+    const deletedFiles = await fsp.readdir(fdir).catch(() => []);
+    const owners = new Set(deletedFiles.map(f => f.match(TRASH_FILE_RE)?.[1]).filter(Boolean));
+    const names = new Map((await projectStore.listProjects(owners)).map(p => [p.id, p.name]));
     const trashedSpecs = await readTrashState('specs');
     const trashedMaterials = await readTrashState('materials');
     for (const x of trashedSpecs.list) names.set(SPEC_OWNER + x.spec.id, x.spec.name || '자격·스펙');
@@ -65,8 +70,7 @@ function createTrashStore({ root, dirs, projectStore, lists, filesDir, listFiles
       names.set(m[1], names.get(m[1]) || p?.name);
       projects.push({ key: f, id: m[1], name: p?.name || '(읽을 수 없는 지원서)', role: p?.role || '', questions: (p?.questions || []).length, deletedAt: stampTime(m[2]) });
     }
-    const fdir = path.join(dirs.trash, 'files');
-    for (const f of await fsp.readdir(fdir).catch(() => [])) {
+    for (const f of deletedFiles) {
       const m = f.match(TRASH_FILE_RE);
       if (!m) continue;
       const st = await fsp.stat(path.join(fdir, f)).catch(() => null);
@@ -171,16 +175,22 @@ function createTrashStore({ root, dirs, projectStore, lists, filesDir, listFiles
     return { material, previousVersion: version, version: saved.version };
   }
 
-  // 삭제 시점의 스냅샷을 읽는다. 복구하거나 원본 폴더를 만들지 않는다.
-  async function previewProject(key) {
-    if (!key || !TRASH_PROJECT_RE.test(key)) throw httpError(400, '잘못된 지원서');
+  // 미리보기와 복구 모두 휴지통 안에서 먼저 검증한다. 읽지 못한 파일은 이동하지 않는다.
+  async function readDeletedProject(key, id) {
     const file = path.join(dirs.trash, key);
     if (!(await fsp.lstat(file).catch(() => null))?.isFile()) throw httpError(404, '휴지통에 없는 지원서');
     const p = await readJSON(file, null).catch(() => null);
-    if (!p) throw httpError(422, '지원서를 읽을 수 없습니다');
+    if (!validProject(p, id)) throw httpError(422, '지원서를 읽을 수 없어 원본을 휴지통에 그대로 두었습니다.');
+    return p;
+  }
+
+  async function previewProject(key) {
+    const m = key?.match(TRASH_PROJECT_RE);
+    if (!m) throw httpError(400, '잘못된 지원서');
+    const p = await readDeletedProject(key, m[1]);
     return {
       deadline: p.deadline, memo: p.memo,
-      questions: (p.questions || []).map(({ title, prompt, content }) => ({ title, prompt, content })),
+      questions: p.questions.map(({ title, prompt, content }) => ({ title, prompt, content })),
     };
   }
 
@@ -240,11 +250,12 @@ function createTrashStore({ root, dirs, projectStore, lists, filesDir, listFiles
     key = String(key || '');
     if (kind === 'project') {
       const m = key.match(TRASH_PROJECT_RE);
-      if (!m || !fs.existsSync(path.join(dirs.trash, key))) throw httpError(404, '휴지통에 없는 항목');
+      if (!m) throw httpError(404, '휴지통에 없는 항목');
+      const project = await readDeletedProject(key, m[1]);
       if (fs.existsSync(projectFile(m[1]))) throw httpError(409, '같은 지원서가 이미 있어요');
       await fsp.rename(path.join(dirs.trash, key), projectFile(m[1]));
       log(`휴지통: 지원서 되살림 ${m[1]}`);
-      return { project: await projectStore.readProject(m[1]) };
+      return { project };
     }
     if (kind === 'file') {
       const m = key.match(TRASH_FILE_RE);

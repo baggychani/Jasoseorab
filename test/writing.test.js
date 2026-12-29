@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isSubmitted, qEmpty, setAnswer, parseLimit, parseQuestions, byteLen, byteSamples, detectByteRule, moveComments } = require('../public/writing');
+const { isSubmitted, qEmpty, setAnswer, parseLimit, parseQuestions, byteLen, textCounts, byteSamples, detectByteRule, moveComments } = require('../public/writing');
 
 const defaults = Object.freeze({ unit: 'bytes', min: 0, max: 1000, enc: 'utf8', nl: 1 });
 
@@ -40,6 +40,21 @@ test('지원서의 두 예문으로 한글·줄바꿈 비용 네 조합을 구�
   }
   for (const pair of [[], [33], [0, 0], [23, 38], [33, 37], [23, 27.5], [NaN, 39]]) {
     assert.equal(detectByteRule(pair), null);
+  }
+});
+
+test('편집 중 한 번에 계산한 분량은 공백·이모지·줄바꿈별 개별 계산과 같다', () => {
+  assert.deepEqual(textCounts('A 한😀\r\né', 2), { chars: 6, charsNoSpace: 4, utf8: 13, euckr: 10 });
+  for (const text of ['', '\r\n\r\n', '한글\tA\rB\n😀', ' \u00a0　\u2028\ufeff', 'e\u0301💡👩‍💻', ...byteSamples]) {
+    const normalized = text.replace(/\r\n?/g, '\n');
+    for (const nl of [1, 2, '2', 0]) {
+      assert.deepEqual(textCounts(text, nl), {
+        chars: [...normalized].length,
+        charsNoSpace: [...normalized.replace(/\s/g, '')].length,
+        utf8: Buffer.byteLength(normalized.replace(/\n/g, '\n'.repeat(Number(nl) || 1))),
+        euckr: byteLen(text, 'euckr', nl),
+      });
+    }
   }
 });
 

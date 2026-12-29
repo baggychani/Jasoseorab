@@ -63,6 +63,7 @@ function browser(db, owner, api, { dataDir = 'folder', folderId = '', locks = { 
     structuredClone, render: noop, closeModal: noop, editingModal: noop, openModal: html => { context.modal = html; },
     fmtTime: String, esc: String, deleteButton: () => '',
     events, Blob, S, project, question, api, ACTIONS: {}, setTimeout: noop, clearTimeout: noop,
+    normalizeProject: p => p,
     findProject: pid => S.projects.find(p => p.id === pid),
     curProject: () => project, curQuestion: () => question,
     uid: () => String(++id), pad: String, toast: noop, $$: () => [],
@@ -230,13 +231,14 @@ test('창을 닫을 때 한도를 넘어 못 보낸 지원서·목록은 임시�
   closing.markMatDirty();
   closing.question.content = '닫기 직전';
   closing.markDirty(closing.project);
-  db.removeItem('draft:p:a');
+  const draftKey = 'draft-v2:p:a:dir%3Afolder';
+  db.removeItem(draftKey);
   const event = { preventDefault() {} };
   closing.events.beforeunload(event);
   assert.equal(event.returnValue, '');
   assert.ok(beacons.includes('/api/projects/p'));
   assert.ok(beacons.includes('/api/materials'));
-  assert.equal(JSON.parse(db.getItem('draft:p:a')).project.questions[0].content, '닫기 직전');
+  assert.equal(JSON.parse(db.getItem(draftKey)).project.questions[0].content, '닫기 직전');
   const key = 'list-draft-v2:materials:a:dir%3Afolder';
   assert.deepEqual(JSON.parse(db.getItem(key)).list, [{ id: 'm1', text: '새 소재' }]);
 
@@ -438,4 +440,92 @@ test('선택한 목록 복구 중 충돌이 나도 원래 사본을 보관하고
   await reader.ACTIONS['conflict-mine']();
   assert.deepEqual(sent.at(-1), ['/materials?force=1', 'B', 'marker']);
   assert.equal(db.length, 0);
+});
+
+test('지원서와 문항 번호가 같아도 다른 폴더의 임시본과 미전송 글은 읽거나 보내지 않는다', async () => {
+  const db = memory(), sent = [];
+  for (const [dataDir, folderId] of [['로컬', ''], ['연동', 'one']]) {
+    const writer = browser(db, 'writer', async () => { throw new Error('오프라인'); }, { dataDir, folderId });
+    writer.question.content = dataDir;
+    writer.markDirty(writer.project);
+    await writer.leaveCurrent();
+    await writer.saveAll();
+  }
+  assert.equal(db.length, 4);
+  const api = async (_, route, value) => sent.push([route, value.content]);
+  for (const [dataDir, folderId] of [['로컬', 'two'], ['연동', ''], ['연동', 'two'], ['다른 경로', '']]) {
+    const page = browser(db, 'reader', api, { dataDir, folderId });
+    await page.loadRecoveryDrafts();
+    await page.saveAll();
+    assert.equal(page.S.recoveryDrafts.size, 0);
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(db.length, 4);
+  const same = browser(db, 'reader', api, { dataDir: '이름 변경 후', folderId: 'one' });
+  await same.loadRecoveryDrafts();
+  await same.saveAll();
+  assert.deepEqual(sent, [['/projects/p/history/q', '연동']]);
+  assert.equal(same.S.recoveryDrafts.get('p').length, 1);
+  assert.equal(same.S.recoveryDrafts.get('p')[0].value.project.questions[0].content, '연동');
+  assert.equal(db.length, 3);
+});
+
+test('서버와 일치하는 닫힌 창의 임시본만 정리하고 붙여넣기 기록과 출처 미확인 사본은 남긴다', async () => {
+  const db = memory();
+  const writer = browser(db, 'writer');
+  writer.markDirty(writer.project);
+  const pasted = browser(db, 'pasted');
+  pasted.rememberPaste(pasted.project, pasted.question);
+  pasted.markDirty(pasted.project);
+  db.setItem('draft:p', JSON.stringify({ project: writer.project }));
+  await browser(db, 'reader', null, { locks: null }).loadRecoveryDrafts();
+  assert.equal(db.length, 3);
+  const next = browser(db, 'reader');
+  await next.loadRecoveryDrafts();
+  assert.equal(db.length, 2);
+  assert.ok(db.getItem('draft:p'));
+  assert.equal(next.S.recoveryDrafts.get('p').length, 1);
+  assert.equal(next.S.recoveryDrafts.get('p')[0].value.pastes.length, 1);
+});
+
+test('출처를 모르는 옛 자동 기록은 사용자가 고른 뒤에만 수정 기록에 추가한다', async () => {
+  const db = memory(), writes = [];
+  db.setItem('history-pending:snap:old', JSON.stringify({ id: 'snap', pid: 'p', qid: 'q', content: '이전 문장', t: 1 }));
+  const page = browser(db, 'reader', async (method, route, value) => {
+    if (method === 'GET') return [];
+    writes.push([route, value.content]);
+  });
+  await page.loadRecoveryDrafts();
+  await page.saveAll();
+  assert.deepEqual(writes, []);
+  assert.equal(db.length, 1);
+  const list = { isConnected: true, contains: () => true };
+  page.$ = () => list;
+  list.cloneNode = () => ({});
+  list.replaceWith = () => {};
+  await page.renderHistTab({});
+  assert.match(list.innerHTML, /원래 폴더를 확인할 수 없습니다/);
+  assert.match(list.innerHTML, /이전 문장/);
+  await page.ACTIONS['history-keep']({ dataset: { index: '0' } });
+  assert.deepEqual(writes, [['/projects/p/history/q', '이전 문장']]);
+  assert.equal(page.question.content, '직전');
+  assert.equal(db.length, 0);
+});
+
+test('예전 형식의 지원서 임시본을 이번에 건너뛰어도 다시 열면 확인할 수 있다', async () => {
+  const db = memory(), key = 'draft:p:old';
+  const raw = JSON.stringify({ t: 1, project: { id: 'p', questions: [{ id: 'q', content: '이전 원고' }] } });
+  db.setItem(key, raw);
+  const page = browser(db, 'reader');
+  page.$ = () => ({ value: '0' });
+  page.renderProject = () => {};
+  await page.loadRecoveryDrafts();
+  assert.match(page.recoveryBanner(page.project), /원래 폴더 확인 불가/);
+  await page.ACTIONS['draft-skip']({ closest: () => ({}) });
+  assert.equal(page.S.recoveryDrafts.size, 0);
+  assert.equal(page.question.content, '직전');
+  assert.equal(db.getItem(key), raw);
+  const next = browser(db, 'next');
+  await next.loadRecoveryDrafts();
+  assert.equal(next.S.recoveryDrafts.get('p').length, 1);
 });

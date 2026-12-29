@@ -89,7 +89,7 @@ test('시작 중 자료 폴더가 바뀌면 복구를 멈추고 같은 폴더에
   let folderId = 'other';
   ctx.api = async (_, url) => {
     if (url === '/info') return { revision: 9, dataDir: 'folder', sync: { folderId: 'right' } };
-    if (url === '/projects') return [];
+    if (url === '/projects?state=1') return []; // 이전 서버의 응답
     return { list: [], version: '', dataDir: 'folder', folderId };
   };
   const called = [];
@@ -132,7 +132,7 @@ test('핸드폰의 보관 변경과 지난 글 표시가 열린 화면에 한 �
   ctx.document.visibilityState = 'visible';
   ctx.api = async (_, route) => {
     if (route === '/phone') return state;
-    if (route === '/projects') { projects++; return [structuredClone(project)]; }
+    if (route === '/projects?state=1') { projects++; return { projects: [structuredClone(project)], info: { broken: [] } }; }
     return { list: [], version: '' };
   };
   run(script('editor-save'));
@@ -922,4 +922,49 @@ test('삭제된 문항 탭을 정리하고 한 문항이 남으면 기존 패널
   reconcile(p);
   assert.equal(S.tabs, null);
   assert.equal(S.prefs.sideHidden, false);
+});
+
+test('문항 목록의 최소 미달과 최대 초과는 색을 보지 않아도 읽을 수 있다', () => {
+  const { ctx } = page(require('../public/writing'));
+  const q = { id: 'q', title: '지원 동기', limit: { unit: 'chars', min: 2, max: 3 } };
+  const html = content => ctx.qItemHtml({ id: 'p' }, { ...q, content }, 0);
+  assert.match(html('가'), /aria-label="1번 지원 동기 · 미달 1\/3자"/);
+  assert.match(html('가나다라'), /class="qcount st-over">초과 4\/3</);
+  assert.doesNotMatch(html('가나다'), /초과|미달/);
+});
+
+test('외부 변경을 읽으면 기존 탭의 참조와 순서를 유지하고 누락 경고도 갱신한다', async () => {
+  const { ctx, S, run } = page();
+  ctx.crypto = {};
+  ctx.document.visibilityState = 'visible';
+  ctx.JasoDrafts = require('../public/draft-store');
+  ctx.SpecFiles = { setCounts: () => false };
+  let renders = 0;
+  ctx.render = () => { renders++; };
+  const a = { id: 'a', updatedAt: 1 }, b = { id: 'b', updatedAt: 1 };
+  S.projects = [a, { id: 'removed' }, b];
+  const info = { dataDir: '원래 폴더', sync: { folderId: 'a' }, broken: ['projects/invalid.json'] };
+  S.dataDir = info.dataDir;
+  S.listFolderId = 'a';
+  ctx.api = async (_, route) => route === '/projects?state=1'
+    ? { projects: [{ id: 'c', updatedAt: 4 }, { id: 'b', updatedAt: 3 }, { id: 'a', updatedAt: 1 }], info }
+    : { list: [], version: '', dataDir: S.dataDir, folderId: S.listFolderId };
+  run(script('editor-save'));
+  const refresh = run('EditorSave.refreshFromServer');
+  await refresh(true);
+  assert.deepEqual(Array.from(S.projects, p => p.id), ['a', 'b', 'c']);
+  assert.equal(S.projects[0], a);
+  assert.equal(S.projects[1], b);
+  assert.equal(b.updatedAt, 3);
+  assert.equal(S.broken.length, 1);
+  await refresh(true);
+  assert.equal(renders, 1);
+  info.broken = [];
+  info.sync.folderId = 'b';
+  await refresh(true);
+  assert.equal(S.broken.length, 1);
+  info.sync.folderId = 'a';
+  await refresh(true);
+  assert.equal(S.broken.length, 0);
+  assert.equal(renders, 2);
 });

@@ -59,7 +59,8 @@ function createListStore({ root, dirs, daily = createDailyBackup(dirs, console.w
         throw e;
       }
     }
-    const removed = prev.filter((m) => !list.some((x) => x.id === m.id));
+    const retained = new Set(list.map(x => x.id));
+    const removed = prev.filter(m => !retained.has(m.id));
     if (removed.length) {
       const line = removed.map((m) => JSON.stringify({ t: Date.now(), [def.item]: m })).join('\n') + '\n';
       await fsp.mkdir(dirs.trash, { recursive: true });

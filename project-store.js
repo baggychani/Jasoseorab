@@ -12,6 +12,18 @@ const AUTO_SNAPSHOT_GAP_MS = 3 * 60 * 1000;
 const validArchiveTime = value => value === null ||
   (Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime()));
 
+// 파일명과 본문의 ID가 달라 다른 지원서를 열거나, 잘못된 문항 하나로 홈 전체가 멈추지 않게 한다.
+function validProject(project, id) {
+  if (typeof id !== 'string' || project?.id !== id || !Array.isArray(project.questions)) return false;
+  const ids = new Set();
+  for (const q of project.questions) {
+    if (typeof q?.id !== 'string' || !ID_RE.test(q.id) || ids.has(q.id)) return false;
+    if (q.content != null && typeof q.content !== 'string') return false;
+    ids.add(q.id);
+  }
+  return true;
+}
+
 // 경로와 마지막 기록 캐시의 수명을 일치시킨다. 동기화 폴더를 바꿀 때마다 새 저장소를 만든다.
 // 쓰기 순서와 연동 잠금은 호출하는 서버의 serial()에서 다룬다.
 function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) }) {
@@ -213,31 +225,35 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   // 지원서 파일만 (동기화 프로그램이 만든 'abc (1).json' 같은 충돌 사본은 빼고)
   const PROJECT_FILE_RE = /^[A-Za-z0-9_-]{1,64}\.json$/;
 
-  // 읽을 수 없는(깨진) 파일은 건너뜀: 파일 하나 때문에 앱 전체가 안 열리지 않게 (화면에는 brokenProjects로 알림)
-  async function listProjects() {
-    const files = (await fsp.readdir(dirs.projects)).filter((f) => PROJECT_FILE_RE.test(f));
-    const out = [];
-    for (const f of files) {
+  // 같은 읽기에서 목록과 경고를 만든다. 동기화 드라이브에 한꺼번에 요청을 몰지 않고
+  // 읽기 완료 순서와 무관하게 수정 시각이 같은 지원서의 기존 순서를 유지한다.
+  async function scanProjects(ids) {
+    const files = (await fsp.readdir(dirs.projects)).filter(f =>
+      PROJECT_FILE_RE.test(f) && (!ids || ids.has(f.slice(0, -5))));
+    const projects = [], broken = [];
+    async function read(f) {
       try {
-        const p = await readJSON(path.join(dirs.projects, f), null);
-        if (p) out.push(p);
+        const p = await readJSON(path.join(dirs.projects, f), undefined);
+        if (p === undefined || validProject(p, f.slice(0, -5))) return p;
+        log('[지원서 형식 오류 — 건너뜀]', f);
       } catch (e) {
         log('[지원서 파일 읽기 실패 — 건너뜀]', f, e.message);
       }
+      return null;
     }
-    out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return out;
-  }
-
-  async function brokenProjects() {
-    let files;
-    try { files = (await fsp.readdir(dirs.projects)).filter((f) => PROJECT_FILE_RE.test(f)); } catch { return []; }
-    const out = [];
-    for (const f of files) {
-      try { JSON.parse(await fsp.readFile(path.join(dirs.projects, f), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') out.push(`projects/${f}`); }
+    const batchSize = 4;
+    for (let i = 0; i < files.length; i += batchSize) {
+      const batch = files.slice(i, i + batchSize);
+      const rows = await Promise.all(batch.map(read));
+      rows.forEach((p, j) => {
+        if (p === null) broken.push('projects/' + batch[j]);
+        else if (p) projects.push(p); // 읽기 직전 다른 창에서 삭제된 경우는 제외
+      });
     }
-    return out;
+    projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return { projects, broken };
   }
+  const listProjects = async ids => (await scanProjects(ids)).projects;
 
   // 두 버전에서 내용이 다른 문항을 수정 기록에 보관
   async function keepVersions(pid, questions, otherQuestions, label) {
@@ -271,7 +287,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const v = await readJSON(path.join(versionDir(pid), `${safeId(id)}.json`), null);
     if (!v) throw httpError(404, '없는 지원서 기록입니다.');
     const p = v.project;
-    if (v.id !== id || p?.id !== pid || versionId(v.type, p) !== id || !Array.isArray(p.questions)) {
+    if (v.id !== id || !validProject(p, pid) || versionId(v.type, p) !== id) {
       throw httpError(422, '지원서 기록이 손상되어 읽을 수 없습니다.');
     }
     return { ...v, name: p.name || '', status: p.status || 'writing', questionCount: p.questions.length };
@@ -311,6 +327,8 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   // opts.force: 충돌이어도 덮어씀. opts.restore: 직전 상태를 보관하고 버전을 복원.
   async function saveProject(p, opts = {}) {
     safeId(p.id);
+    if (!validProject(p, p.id)) throw httpError(400, '지원서 문항 형식이 올바르지 않습니다.');
+    if (opts.pastes !== undefined) await savePasteRecords(p.id, opts.pastes);
     const file = projectFile(p.id);
     let prev = null, broken = null;
     const bytes = await fsp.readFile(file).catch(err => {
@@ -334,7 +352,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
         broken = bytes;
         log(`[깨진 지원서 원본 보관 확인] ${p.id}`);
       }
-      if (!broken && (prev?.id !== p.id || !Array.isArray(prev.questions))) {
+      if (!broken && !validProject(prev, p.id)) {
         throw httpError(409, '기존 지원서 형식을 확인할 수 없어 원본을 유지했습니다.');
       }
     }
@@ -387,13 +405,13 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     const now = Math.max(Date.now(), (prev?.updatedAt || 0) + 1);
     p.updatedAt = now;
     if (!p.createdAt) p.createdAt = prev?.createdAt || now;
-    p.questions = Array.isArray(p.questions) ? p.questions : [];
     if (!opts.restore) keepMemoFormat(p, prev);
 
+    const previous = new Map(prev?.questions.map(q => [q.id, q]));
     for (const q of p.questions) {
-      safeId(q.id);
       const content = String(q.content || '');
-      const prevQ = prev?.questions?.find((x) => x.id === q.id);
+      const prevQ = previous.get(q.id);
+      previous.delete(q.id);
       const prevContent = String(prevQ?.content || '');
       if (!opts.restore) keepMemoFormat(q, prevQ);
       // 업데이트 전에 이미 열려 있던 창은 첨삭 필드를 모른다. 명시적으로 삭제한 경우([])와 구별한다.
@@ -417,8 +435,8 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     }
 
     // 삭제된 문항은 내용을 기록에 남겨둠
-    for (const prevQ of prev?.questions || []) {
-      if (!p.questions.some((q) => q.id === prevQ.id) && String(prevQ.content || '').trim()) {
+    for (const prevQ of previous.values()) {
+      if (String(prevQ.content || '').trim()) {
         await snapIfChanged(p.id, prevQ.id, prevQ.content, 'guard', `문항 삭제 전 보관: ${prevQ.title || ''}`);
       }
     }
@@ -438,6 +456,9 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   function createProject(body) {
     const p = { ...body, id: newId(), createdAt: Date.now() };
     delete p.updatedAt; // 삭제된 지원서에 대한 갱신과 구별
+    if (p.questions !== undefined && (!Array.isArray(p.questions) || p.questions.some(q => !q || typeof q !== 'object' || Array.isArray(q)))) {
+      throw httpError(400, '지원서 문항 형식이 올바르지 않습니다.');
+    }
     p.questions = (p.questions || []).map(q => ({ ...q, id: newId() }));
     return saveProject(p);
   }
@@ -448,8 +469,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
 
   async function updateProject(id, body, force) {
     const { _pasteRecords, ...project } = body;
-    await savePasteRecords(id, _pasteRecords);
-    return saveProject({ ...project, id }, { force });
+    return saveProject({ ...project, id }, { force, pastes: _pasteRecords });
   }
 
   async function deleteProject(id) {
@@ -500,10 +520,10 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   }
 
   return {
-    projectFile, listProjects, brokenProjects, createProject, readProject, updateProject, deleteProject,
+    projectFile, listProjects, scanProjects, createProject, readProject, updateProject, deleteProject,
     listProjectVersions, readProjectVersion, restoreVersion, recordExport, readHistory, recordHistory, listHistory, editHistory,
     addHistory: appendSnap, applyPhoneMark, archiveProject,
   };
 }
 
-module.exports = { createProjectStore, validArchiveTime };
+module.exports = { createProjectStore, validArchiveTime, validProject };

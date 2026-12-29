@@ -33,8 +33,9 @@
 .qmeter { display: flex; align-items: center; gap: 6px; }
 .qbar { flex: 1; height: 3px; border-radius: 2px; background: var(--sunken); overflow: hidden; }
 .qbar i { display: block; height: 100%; }
+.qbar i.st-ok, .meter-bar i.st-ok { --c: var(--accent); }
 .qcount { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.qcount.st-over { color: var(--bad); font-weight: 700; }
+.qcount.st-over, .qcount.st-under { color: var(--c); }
 .add-q { margin-top: 6px; justify-content: flex-start; }
 
 .editor { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 22px 32px 14px; background: var(--paper); }
@@ -172,6 +173,9 @@ body.file-drag .proj-body::after { content: "여기에 놓으면 이 지원서�
 .hist-heading { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 10px 2px 1px; }
 .hist-heading:first-child { margin-top: 0; color: var(--warn); }
 .hist-row { position: relative; min-width: 0; }
+.hist-review { border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 13px; }
+.hist-review summary { cursor: pointer; color: var(--accent); }
+.hist-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; margin: 8px 0; }
 .hist-tools { position: absolute; top: 4px; right: 5px; display: flex; gap: 1px; }
 .hist-tools .tool-icon { width: 15px; height: 15px; }
 .hist-tools .hi-star:hover, .hist-tools .hi-star[aria-pressed="true"] { color: var(--warn); }

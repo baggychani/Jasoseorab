@@ -22,8 +22,11 @@ test('휴지통에서 복구 없이 지원서와 첨부를 읽고, 영구 삭제
     await res.json();
     if (name !== '사진.png') await api('DELETE', `${files}/${file}`);
   }
+  const before = await api('GET', '/trash');
+  assert.deepEqual(before.files.map(f => f.project), ['미리보기', '미리보기']);
   await api('DELETE', '/projects/' + project.id);
   const trash = await api('GET', '/trash');
+  assert.deepEqual(trash.files.map(f => f.project), ['미리보기', '미리보기']);
   const snapshot = '/trash/project?key=' + encodeURIComponent(trash.projects[0].key);
   const src = ext => url + '/api/trash/files/' + encodeURIComponent(trash.files.find(f => f.name.endsWith(ext)).key);
   assert.deepEqual((await api('GET', snapshot)).questions, [question]);
@@ -38,6 +41,29 @@ test('휴지통에서 복구 없이 지원서와 첨부를 읽고, 영구 삭제
   await api('POST', '/trash/empty', { version: trash.version });
   await assert.rejects(api('GET', snapshot), { status: 404 });
   assert.equal((await fetch(src('.txt'))).status, 404);
+});
+
+test('손상된 지원서는 미리보기와 복구를 거절하고 휴지통 원본을 그대로 둔다', async t => {
+  const { api, dataDir } = await startServer(t);
+  const p = await api('POST', '/projects', { name: '보관할 지원서', questions: [{ content: '답변' }] });
+  const { key } = await api('DELETE', '/projects/' + p.id);
+  const file = path.join(dataDir, 'trash', key);
+  const target = path.join(dataDir, 'projects', p.id + '.json');
+  const item = { kind: 'project', key };
+  for (const raw of ['{"id":', 'null', JSON.stringify({ ...p, questions: [null] }), JSON.stringify({ ...p, id: 'other' })]) {
+    await fsp.writeFile(file, raw);
+    await assert.rejects(api('GET', '/trash/project?key=' + encodeURIComponent(key)), { status: 422 });
+    await assert.rejects(api('POST', '/trash/restore', item), { status: 422 });
+    const batch = await api('POST', '/trash/restore-batch', { items: [item] });
+    assert.deepEqual(batch.restored, []);
+    assert.equal(batch.failed[0].key, key);
+    assert.equal(await fsp.readFile(file, 'utf8'), raw);
+    assert.equal(fs.existsSync(target), false);
+  }
+  await fsp.writeFile(file, JSON.stringify(p));
+  assert.deepEqual((await api('POST', '/trash/restore', item)).project, p);
+  assert.deepEqual(await api('GET', '/projects/' + p.id), p);
+  assert.equal(fs.existsSync(file), false);
 });
 
 test('휴지통 비우기는 마지막으로 본 목록이 바뀌었거나 확인 정보가 없으면 거절한다', async t => {

@@ -28,22 +28,32 @@ const EditorSave = (() => {
       questions.map(({ updatedAt, ...q }) => q)]);
   }
 
+  const folderKey = () => JasoDrafts.folderKey(S.dataDir, S.listFolderId);
   const drafts = JasoDrafts.create({
     storage: () => localStorage, owner: crypto.randomUUID?.() || uid(), locks: navigator.locks,
-    listFolder: () => S.listFolderId ? 'id:' + S.listFolderId : S.dataDir && 'dir:' + S.dataDir,
+    listFolder: folderKey,
   });
+  const historyChoices = new Map();
   async function loadRecoveryDrafts() {
-    const found = await drafts.scan();
+    const found = await drafts.scan('projects');
     for (const entry of found.drafts) {
       const draft = entry.value, p = findProject(draft.project.id);
       if (!p || draft.project.questions.some(q => !q || typeof q !== 'object')) continue;
-      if (!draft.pastes?.length && projectDraftContent({ archivedAt: p.archivedAt, ...draft.project }) === projectDraftContent(p)) continue;
+      if (!draft.pastes?.length && projectDraftContent({ archivedAt: p.archivedAt, ...draft.project }) === projectDraftContent(p)) {
+        if (!entry.legacy && entry.verified) drafts.remove(entry);
+        continue;
+      }
       if (!S.recoveryDrafts.has(p.id)) S.recoveryDrafts.set(p.id, []);
       S.recoveryDrafts.get(p.id).push(entry);
     }
     for (const source of found.history) {
       const record = source.value;
-      if (findProject(record.pid)?.questions.some(q => q.id === record.qid)) pendingHistory.push({ record, source });
+      if (!findProject(record.pid)?.questions.some(q => q.id === record.qid)) continue;
+      if (source.legacy || !source.verified) {
+        const key = record.pid + '/' + record.qid;
+        if (!historyChoices.has(key)) historyChoices.set(key, []);
+        historyChoices.get(key).push(source);
+      } else pendingHistory.push({ record, source });
     }
     flushHistory();
   }
@@ -52,7 +62,7 @@ const EditorSave = (() => {
   const listSources = new Map(), listChoices = new Map();
   async function recoverListDrafts() {
     if (!S.dataDir) return false;
-    const { lists } = await drafts.scan();
+    const { lists } = await drafts.scan('lists');
     let started = false;
     for (const [kind, d] of Object.entries(LISTS)) {
       if (S[d.dirty] || savingLists.has(kind) || listSources.has(kind)) continue;
@@ -127,29 +137,31 @@ const EditorSave = (() => {
 
   function recoveryBanner(p) {
     const entries = S.recoveryDrafts.get(p.id);
-    const choices = entries.map(({ value: draft }, index) => {
+    const choices = entries.map(({ value: draft, legacy, verified }, index) => {
       const changed = draft.project.questions.find(q => {
         const previous = p.questions.find(item => item.id === q.id);
         return !previous || q.content !== previous.content || q.memo !== previous.memo;
       });
       const example = String(changed?.content || changed?.memo || draft.project.memo || draft.project.name || '').trim().slice(0, 24);
-      return `<option value="${index}">${index + 1}. ${fmtTime(draft.t)} · ${esc(example)}</option>`;
+      const warning = legacy ? '원래 폴더 확인 불가 · ' : !verified ? '다른 창에서 사용 중일 수 있음 · ' : '';
+      return `<option value="${index}">${index + 1}. ${warning}${fmtTime(draft.t)} · ${esc(example)}</option>`;
     });
     return `<div class="banner warn" role="status" data-draft-banner>
       <span>서버본과 다른 임시본 ${entries.length}개
         <select aria-label="확인할 임시본" class="chip-select" style="max-width: min(70vw, 25em)">${choices.join('')}</select>
       </span>
       <span><button class="btn small primary" data-act="draft-restore">임시본 복구</button>
+      ${entries.some(e => e.legacy || !e.verified) ? '<button class="btn small" data-act="draft-skip" title="선택한 임시본을 그대로 두고 다음 실행 때 다시 확인합니다">이번에는 건너뛰기</button>' : ''}
       ${deleteButton('draft-discard', entries.length > 1 ? '선택한 임시본 삭제' : '임시본 삭제', { hint: '현재 저장된 내용은 유지합니다' })}</span>
     </div>`;
   }
 
-  async function resolveDraft(el, restore) {
+  async function resolveDraft(el, action) {
     const p = curProject(), banner = el.closest('[data-draft-banner]');
     const entries = p && S.recoveryDrafts.get(p.id);
     const index = Number($('select', banner).value), entry = entries?.[index];
     if (!entry || banner.inert) return;
-    if (restore && (S.dirty.has(p.id) || savingProjects.has(p.id) || S.conflict)) {
+    if (action === 'restore' && (S.dirty.has(p.id) || savingProjects.has(p.id) || S.conflict)) {
       return toast('먼저 현재 지원서의 저장이 끝나야 합니다.', 'error');
     }
     banner.inert = true;
@@ -160,8 +172,8 @@ const EditorSave = (() => {
       renderProject();
       return toast('다른 창에서 이 임시본을 이미 처리했거나 변경했습니다.', 'error');
     }
-    if (!restore) {
-      drafts.remove(entry);
+    if (action !== 'restore') {
+      if (action === 'discard') drafts.remove(entry);
       renderProject();
       return;
     }
@@ -199,6 +211,8 @@ const EditorSave = (() => {
   // sendBeacon은 본문이 브라우저 한도(약 64KB)를 넘거나 전송 대기열이 차 있으면 false를 돌려주고 아무것도 보내지 않는다.
   // true도 '전송 접수'일 뿐이라 서버 확인은 아니다. 그래서 false일 때는 반드시 브라우저 임시본으로 받쳐 둔다.
   function beacon(url, body) {
+    // sendBeacon은 요청 헤더를 지정할 수 없다. 목록은 이미 본문에 폴더 정보가 있다.
+    if (url.startsWith('/api/projects/')) body = { ...body, _folder: folderKey() };
     try { return navigator.sendBeacon(url, new Blob([JSON.stringify(body)], { type: 'application/json' })); }
     catch { return false; }
   }
@@ -677,11 +691,23 @@ const EditorSave = (() => {
   }
 
   function drawHistory(history) {
-    const { q, list, entries } = history;
+    const { p, q, list, entries } = history;
     history.matches = new Map();
     history.match = null;
+    // 폴더 또는 창 종료를 확인하지 못한 기록은 본문을 보여 주고 사용자가 고른 것만 추가한다.
+    const choices = historyChoices.get(p.id + '/' + q.id) || [];
+    const review = choices.map(({ value, legacy }, index) => `
+      <li class="hist-review">
+        <details>
+          <summary>미전송 기록 · ${fmtTime(value.t)}</summary>
+          <p>${legacy ? '이전 버전에서 남긴 기록으로 원래 폴더를 확인할 수 없습니다.' : '다른 창이 아직 사용 중일 수 있습니다.'} 저장하면 이 문항의 수정 기록에만 추가됩니다.</p>
+          <div class="hist-preview">${esc(value.content) || '(빈 글)'}</div>
+          <button class="btn small" data-act="history-keep" data-index="${index}">수정 기록에 저장</button>
+          ${deleteButton('history-discard', '미전송 기록 삭제', { data: { index }, iconOnly: true })}
+        </details>
+      </li>`).join('');
     if (!entries.length) {
-      list.innerHTML = '<li class="muted small">아직 기록이 없습니다. 쓰기 시작하면 자동으로 쌓입니다.</li>';
+      list.innerHTML = review || '<li class="muted small">아직 기록이 없습니다. 쓰기 시작하면 자동으로 쌓입니다.</li>';
       return;
     }
     const pinned = entries.filter(h => h.starred);
@@ -708,11 +734,29 @@ const EditorSave = (() => {
       </li>`;
     }
     const heading = text => `<li class="hist-heading">${text}</li>`;
-    list.innerHTML = (pinned.length ? heading('고정한 버전') + pinned.map(card).join('') : '') +
+    list.innerHTML = review + (pinned.length ? heading('고정한 버전') + pinned.map(card).join('') : '') +
       (pinned.length && others.length ? heading('그 외 버전') : '') + others.map(card).join('');
     const ordered = [...pinned, ...others];
     $$('.hi-current', list).forEach((el, i) => history.matches.set(ordered[i].content, el));
     showMatchingVersion(history);
+  }
+
+  async function resolveHistory(button, keep) {
+    const h = S.history;
+    if (!h?.list.contains(button) || h.p !== curProject() || h.q !== curQuestion()) return;
+    const key = h.p.id + '/' + h.q.id, choices = historyChoices.get(key);
+    const index = Number(button.dataset.index), source = choices?.[index];
+    if (!source) return;
+    choices.splice(index, 1);
+    if (!choices.length) historyChoices.delete(key);
+    if (!drafts.unchanged(source)) toast('다른 창에서 이미 처리했거나 변경했습니다.', 'error');
+    else if (keep) pendingHistory.push({ record: source.value, source });
+    else drafts.remove(source);
+    drawHistory(h);
+    if (keep) {
+      await flushHistory();
+      if (S.history === h) refreshHistory();
+    }
   }
 
   function refreshHistory() {
@@ -832,19 +876,31 @@ const EditorSave = (() => {
     try {
       const revision = editRevision;
       await Promise.all([saveChain, ...Object.values(listChains)]);
-      const [projects, mats, specs] = await Promise.all([api('GET', '/projects'), api('GET', '/materials/state'), api('GET', '/specs/state')]);
-      if (![mats, specs].every(sameListFolder)) return toast('자료 폴더가 바뀌었습니다. 새로고침해 주세요.', 'error');
+      const { projects, info, mats, specs } = await loadWorkspace();
+      if (![mats, specs, { dataDir: info.dataDir, folderId: info.sync?.folderId || '' }].every(sameListFolder)) {
+        return toast('자료 폴더가 바뀌었습니다. 새로고침해 주세요.', 'error');
+      }
       // 불러오는 사이에 입력이 시작됐으면 이번엔 건너뜀
       if (revision !== editRevision || hasPendingWrites() || S.conflict || $('#modal-root').children.length || composing) return;
-      let changed = false;
-      for (const sp of projects) {
-        const lp = findProject(sp.id);
-        if (!lp) { S.projects.push(normalizeProject(sp)); changed = true; }
-        else if (lp.updatedAt !== sp.updatedAt) { Object.assign(lp, normalizeProject({ archivedAt: null, ...sp })); changed = true; }
+      const broken = info.broken || [];
+      let changed = broken.length !== S.broken.length || broken.some((file, i) => file !== S.broken[i]);
+      S.broken = broken;
+      // 열린 탭의 참조와 기존 순서는 유지하고 새로 생긴 지원서만 뒤에 붙인다.
+      const incoming = new Map(projects.map(p => [p.id, p]));
+      S.projects = S.projects.filter(p => {
+        const next = incoming.get(p.id);
+        if (!next) { changed = true; return false; }
+        incoming.delete(p.id);
+        if (p.updatedAt !== next.updatedAt) {
+          Object.assign(p, normalizeProject({ archivedAt: null, ...next }));
+          changed = true;
+        }
+        return true;
+      });
+      for (const p of incoming.values()) {
+        S.projects.push(normalizeProject(p));
+        changed = true;
       }
-      const before = S.projects.length;
-      S.projects = S.projects.filter((p) => projects.some((sp) => sp.id === p.id));
-      if (S.projects.length !== before) changed = true;
       if (mats.version !== S.matVersion) { S.materials = mats.list; S.matVersion = mats.version; changed = true; }
       if (specs.version !== S.specVersion) { S.specs = specs.list; S.specVersion = specs.version; changed = true; }
       if (SpecFiles.setCounts(specs.files, specs.fileVersions) && S.route.view === 'specs') {
@@ -860,7 +916,10 @@ const EditorSave = (() => {
         if (quiet !== true) toast('다른 곳에서 바뀐 내용을 불러왔습니다');
       }
       return true;
-    } catch { /* 서버가 잠깐 꺼져 있으면 다음에 다시 */ } finally {
+    } catch (error) {
+      if (error.data?.folderChanged) toast('자료 폴더가 바뀌었습니다. 새로고침해 주세요.', 'error');
+      // 서버가 잠깐 꺼져 있으면 다음에 다시
+    } finally {
       refreshing = false;
     }
   }
@@ -910,11 +969,14 @@ const EditorSave = (() => {
     'conflict-mine': () => resolveConflict(true),
     'conflict-theirs': () => resolveConflict(false),
     'conflict-open': () => openConflict(),
-    'draft-restore': el => resolveDraft(el, true),
-    'draft-discard': el => resolveDraft(el, false),
+    'draft-restore': el => resolveDraft(el, 'restore'),
+    'draft-discard': el => resolveDraft(el, 'discard'),
+    'draft-skip': el => resolveDraft(el, 'skip'),
     'list-drafts': openListDrafts,
     'list-draft-restore': el => resolveListDraft(el, true),
     'list-draft-discard': el => resolveListDraft(el, false),
+    'history-keep': el => resolveHistory(el, true),
+    'history-discard': el => resolveHistory(el, false),
     'open-snap': selectSnap,
     'star-snap': selectSnap,
     'rename-snap': selectSnap,

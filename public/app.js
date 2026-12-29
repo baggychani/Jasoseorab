@@ -74,9 +74,10 @@ function toast(msg, kind = '', source) {
 // body가 File/Blob이면 그대로 보냄 (파일 올리기)
 async function api(method, url, body) {
   const raw = body instanceof Blob;
+  const headers = body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {};
+  if (S.dataDir) headers['X-Jaso-Folder'] = encodeURIComponent(JasoDrafts.folderKey(S.dataDir, S.listFolderId));
   const r = await fetch('/api' + url, {
-    method,
-    headers: body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {},
+    method, headers,
     body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!r.ok) {
@@ -124,10 +125,10 @@ const byteLen = JasoWriting.byteLen;
 function charLen(text) { return [...normText(text)].length; }
 function charLenNoSpace(text) { return [...normText(text).replace(/\s/g, '')].length; }
 
-function measure(text, L = DEFAULT_LIMIT) {
-  if (L.unit === 'chars' || L.unit === 'none') return charLen(text);
-  if (L.unit === 'charsNoSpace') return charLenNoSpace(text);
-  return byteLen(text, L.enc, L.nl);
+function measure(text, L = DEFAULT_LIMIT, counts) {
+  if (L.unit === 'chars' || L.unit === 'none') return counts?.chars ?? charLen(text);
+  if (L.unit === 'charsNoSpace') return counts?.charsNoSpace ?? charLenNoSpace(text);
+  return counts?.[L.enc === 'euckr' ? 'euckr' : 'utf8'] ?? byteLen(text, L.enc, L.nl);
 }
 
 function meterState(v, L) {
@@ -159,6 +160,7 @@ const SNAP_TYPE = { auto: '자동', manual: '직접 저장', guard: '보호 보�
 // ---------- 상태 ----------
 const S = {
   projects: [],
+  broken: [],
   materials: [],
   route: { view: 'home' },
   current: null, // { pid, qid }
@@ -572,7 +574,7 @@ function projectHtml(p, q, withSide = true) {
             </div>
           </div>
           <div class="meter-bar"><i class="m-fill"></i><b class="m-min" title="최소 분량"></b></div>
-          <div class="meter-sub"></div>
+          <div class="meter-sub">공백 포함 <b data-count="chars"></b>자<span class="dot">·</span>공백 제외 <b data-count="charsNoSpace"></b>자<span class="dot">·</span>UTF-8 <b data-count="utf8"></b> Byte<span class="dot">·</span>EUC-KR <b data-count="euckr"></b> Byte</div>
         </div>
         ${answerHtml()}
         <div class="ed-foot">
@@ -626,30 +628,44 @@ function watchHeadH() {
   syncHeadH();
 }
 
-function qItemHtml(p, q, i, selected = S.current?.qid) {
-  const v = measure(q.content, q.limit), max = Number(q.limit.max) || 0;
-  const w = max ? Math.min(100, (v / max) * 100) : v ? 100 : 0;
+function qItemMeter(q, i, v = measure(q.content, q.limit)) {
+  const max = Number(q.limit.max) || 0;
+  const width = (max ? Math.min(100, (v / max) * 100) : v ? 100 : 0) + '%';
   const st = meterState(v, q.limit);
-  const label = `${i + 1}번 ${q.title || '제목 없음'} · ${fmt(v)}${max ? '/' + fmt(max) : ''}${UNIT_LABEL[q.limit.unit]}`;
-  return `<a class="qitem ${selected === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" draggable="true" data-pid="${p.id}" data-qid="${q.id}" title="${esc(label)} · Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할" aria-label="${esc(label)}">
+  const notice = st === 'over' ? '초과 ' : st === 'under' ? '미달 ' : '';
+  const count = notice + fmt(v) + (max ? '/' + fmt(max) : '');
+  const label = `${i + 1}번 ${q.title || '제목 없음'} · ${count}${UNIT_LABEL[q.limit.unit]}`;
+  const title = label + ' · Ctrl+클릭으로 새 탭 · 끌거나 Shift+클릭으로 분할';
+  return { width, count, label, title, st };
+}
+
+function qItemHtml(p, q, i, selected = S.current?.qid) {
+  const { width, count, label, title, st } = qItemMeter(q, i);
+  return `<a class="qitem ${selected === q.id ? 'active' : ''}" href="#/p/${p.id}/${q.id}" draggable="true" data-pid="${p.id}" data-qid="${q.id}" title="${esc(title)}" aria-label="${esc(label)}">
     <span class="qn">${i + 1}</span>
     <span class="qbody">
       <span class="qt">${esc(q.title || '제목 없음')}</span>
       <span class="qmeter">
-        <span class="qbar"><i class="st-${st}" style="width:${w}%"></i></span>
-        <span class="qcount st-${st}">${fmt(v)}${max ? '/' + fmt(max) : ''}</span>
+        <span class="qbar"><i class="st-${st}" style="width:${width}"></i></span>
+        <span class="qcount st-${st}">${count}</span>
       </span>
     </span>
   </a>`;
 }
 
-function updateQItem(p, q) {
+function updateQItem(p, q, v) {
   if (S.tabs && WorkspaceTabs.split(S.tabs)) return;
-  const i = p.questions.indexOf(q);
-  for (const el of $$('.qitem')) {
-    if (el.dataset.pid !== p.id || el.dataset.qid !== q.id) continue;
-    el.outerHTML = qItemHtml(p, q, i, el.closest('.proj').dataset.qid);
-  }
+  const el = $('.qitem.active');
+  if (!el || el.dataset.pid !== p.id || el.dataset.qid !== q.id) return;
+  const { width, count, label, title, st } = qItemMeter(q, p.questions.indexOf(q), v);
+  if (el.getAttribute('aria-label') === label) return;
+  el.title = title;
+  el.setAttribute('aria-label', label);
+  const bar = $('.qbar i', el), value = $('.qcount', el);
+  bar.className = `st-${st}`;
+  bar.style.width = width;
+  value.className = `qcount st-${st}`;
+  value.textContent = count;
 }
 
 function applyEditorPrefs() {
@@ -663,7 +679,8 @@ function applyEditorPrefs() {
 function updateCounter(q = curQuestion(), root = $('#ed')?.closest('.proj')) {
   if (!q || !root) return;
   const L = q.limit;
-  const v = measure(q.content, L);
+  const counts = JasoWriting.textCounts(q.content, L.nl);
+  const v = measure(q.content, L, counts);
   const max = Number(L.max) || 0, min = Number(L.min) || 0;
   const st = meterState(v, L);
   $('.m-val', root).textContent = fmt(v);
@@ -690,13 +707,11 @@ function updateCounter(q = curQuestion(), root = $('#ed')?.closest('.proj')) {
   const minEl = $('.m-min', root);
   minEl.style.display = min && max ? '' : 'none';
   if (min && max) minEl.style.left = Math.min(100, (min / max) * 100) + '%';
-  const t = q.content;
-  $('.meter-sub', root).innerHTML = [
-    `공백 포함 <b>${fmt(charLen(t))}</b>자`,
-    `공백 제외 <b>${fmt(charLenNoSpace(t))}</b>자`,
-    `UTF-8 <b>${fmt(byteLen(t, 'utf8', L.nl))}</b> Byte`,
-    `EUC-KR <b>${fmt(byteLen(t, 'euckr', L.nl))}</b> Byte`,
-  ].join('<span class="dot">·</span>');
+  for (const el of $$('.meter-sub [data-count]', root)) {
+    const text = fmt(counts[el.dataset.count]);
+    if (el.textContent !== text) el.textContent = text;
+  }
+  return v;
 }
 
 // 긴 문단이 화면에서 여러 줄로 꺾이는 경우에도 첨삭한 구간을 보이게 한다.
@@ -940,8 +955,8 @@ document.addEventListener('input', (e) => {
       JasoWriting.setAnswer(q, el.value);
       if (q.comments.length) refreshComments(q);
       S.edited.add(`${p.id}/${q.id}`);
-      updateCounter();
-      updateQItem(p, q);
+      const used = updateCounter(q);
+      updateQItem(p, q, used);
       refreshCheck();
     }
     markDirty(p);
@@ -1054,14 +1069,21 @@ function listRecoveryButton(kind) {
   return typeof EditorSave === 'undefined' ? '' : EditorSave.listRecoveryButton?.(kind) || '';
 }
 
+// 연동 폴더를 연 요청에서 지원서와 폴더 정보를 함께 받는다. 이전 서버는 배열만 돌려준다.
+async function loadWorkspace() {
+  const [state, mats, specs] = await Promise.all([
+    api('GET', '/projects?state=1'), api('GET', '/materials/state'), api('GET', '/specs/state'),
+  ]);
+  const { projects, info } = Array.isArray(state) ? { projects: state, info: await api('GET', '/info') } : state;
+  return { projects, info, mats, specs };
+}
+
 // ---------- 시작 ----------
 async function init() {
   watchUpdates();
   applyEditorPrefs();
   try {
-    const [projects, mats, specs] = await Promise.all([api('GET', '/projects'), api('GET', '/materials/state'), api('GET', '/specs/state')]);
-    // 연동 폴더는 위 요청이 처음 연다. 폴더 식별 번호는 그 뒤에 물어야 서로 어긋나지 않는다.
-    const info = await api('GET', '/info');
+    const { projects, info, mats, specs } = await loadWorkspace();
     if (!info.revision || info.revision < 9) {
       $('#main').innerHTML = '<div class="page"><h1>이전 버전의 서버가 실행 중입니다</h1><p>수정 기록과 제출본을 안전하게 보관하려면 자소서랍 서버를 다시 시작한 뒤 새로고침하세요.</p></div>';
       return;

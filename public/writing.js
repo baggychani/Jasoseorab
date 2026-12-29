@@ -11,15 +11,38 @@ const JasoWriting = (() => {
   }
 
   // 편집기와 사이트별 계산법 확인에 같은 바이트 계산을 사용한다.
+  function charBytes(code, enc) {
+    if (code < 0x80) return 1;
+    if (enc === 'euckr' || code < 0x800) return 2;
+    return code < 0x10000 ? 3 : 4;
+  }
+
   function byteLen(text, enc = 'utf8', nl = 1) {
     let b = 0;
     for (const ch of String(text || '').replace(/\r\n?/g, '\n')) {
       if (ch === '\n') { b += Number(nl) || 1; continue; }
-      const c = ch.codePointAt(0);
-      if (enc === 'euckr') b += c < 0x80 ? 1 : 2;
-      else b += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      b += charBytes(ch.codePointAt(0), enc);
     }
     return b;
+  }
+
+  // 본문 입력 시 네 가지 분량을 함께 센다. for...of는 이모지도 코드 포인트 단위로 읽는다.
+  function textCounts(text, nl = 1) {
+    const newline = Number(nl) || 1;
+    let chars = 0, charsNoSpace = 0, utf8 = 0, euckr = 0;
+    for (const ch of String(text || '').replace(/\r\n?/g, '\n')) {
+      chars++;
+      if (!/\s/.test(ch)) charsNoSpace++;
+      if (ch === '\n') {
+        utf8 += newline;
+        euckr += newline;
+      } else {
+        const code = ch.codePointAt(0);
+        utf8 += charBytes(code, 'utf8');
+        euckr += charBytes(code, 'euckr');
+      }
+    }
+    return { chars, charsNoSpace, utf8, euckr };
   }
 
   const byteSamples = ['고양이가 식빵을 구워요.', '따끈따끈!\n한 조각 드릴까요?'];
@@ -171,7 +194,7 @@ const JasoWriting = (() => {
     }
   }
   return { isSubmitted, qEmpty, setAnswer,
-    parseLimit, parseQuestions, byteLen, byteSamples, detectByteRule, moveComments };
+    parseLimit, parseQuestions, byteLen, textCounts, byteSamples, detectByteRule, moveComments };
 })();
 
 if (typeof module !== 'undefined') module.exports = JasoWriting;

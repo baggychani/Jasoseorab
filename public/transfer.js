@@ -11,6 +11,8 @@ const renderTransfer = (() => {
     ['txt', '텍스트', fileIcon('<path d="M5 7h6M5 9.5h6M5 12h4"/>')],
     ['pdf', 'PDF 문서', fileIcon('<path d="M5 12c3-2 4-7 2-6s3 6 4 5-5-2-6 1z"/>')],
   ];
+  const defaultFormat = 'txt';
+  const titles = { jasoseo: '지원서 파일 저장', txt: 'TXT 저장', pdf: 'PDF 저장' };
   const labels = { export: '내보내기', import: '가져오기', reuse: '이 양식으로 새 지원서 만들기' };
 
   function bar(mode, id) {
@@ -27,20 +29,21 @@ const renderTransfer = (() => {
 
   function formatList() {
     return `<fieldset class="xfer-formats"><legend>파일 형식</legend>
-      ${formats.map(([key, label, icon], i) => `<label>
-        <input type="radio" name="format" value="${key}" ${i ? '' : 'checked'}>
+      ${formats.map(([key, label, icon]) => `<label>
+        <input type="radio" name="format" value="${key}" ${key === defaultFormat ? 'checked' : ''}>
         ${icon}<span>${label}</span><small>.${key}</small>
       </label>`).join('')}
     </fieldset>`;
   }
 
   function options(p, importing, canReadAnswers) {
-    const limits = !importing || p.defaultLimit.unit !== 'none' || p.questions.some(q => q.limit.unit !== 'none');
-    if (!limits && !p.url && !canReadAnswers) return '';
+    const hasLimits = !importing || p.defaultLimit.unit !== 'none' || p.questions.some(q => q.limit.unit !== 'none');
+    if (!hasLimits && !p.url && !canReadAnswers) return '';
+    const limits = hasLimits ? '<label><input type="checkbox" name="limits" checked>분량 기준</label>' : '';
+    const link = p.url ? '<label><input type="checkbox" name="link">지원 페이지 링크</label>' : '';
+    const answers = canReadAnswers ? `<label><input type="checkbox" name="answers"${importing ? '' : ' checked'}>작성한 답변</label>` : '';
     return `<fieldset class="xfer-options"><legend>${importing ? '가져올 내용' : '포함할 내용'}</legend>
-      ${limits ? '<label><input type="checkbox" name="limits" checked>분량 기준</label>' : ''}
-      ${p.url ? '<label><input type="checkbox" name="link">지원 페이지 링크</label>' : ''}
-      ${canReadAnswers ? '<label><input type="checkbox" name="answers">작성한 답변</label>' : ''}
+      ${importing ? limits + link + answers : answers + limits + link}
     </fieldset>`;
   }
 
@@ -164,7 +167,7 @@ const renderTransfer = (() => {
     const help = exporting ? '메모, 첨삭, 첨부파일과 수정 기록은 제외해요.'
       : reuse ? '문항과 분량 기준을 유지하고 빈 답변으로 시작해요. 원본은 그대로 남아요.'
       : '같은 이름의 지원서가 있어도 별도로 추가해요.';
-    const action = exporting ? NAV_I.download + '지원서 파일 저장'
+    const action = exporting ? NAV_I.download + titles[defaultFormat]
       : reuse ? PLUS_I + '새 지원서 만들기' : PLUS_I + '새 지원서로 추가';
     stage.innerHTML = `<form class="np xfer-rail" autocomplete="off">
       <div class="xfer-settings">
@@ -203,7 +206,6 @@ const renderTransfer = (() => {
     const caution = $('.xfer-caution', form), summary = $('.xfer-summary', stage);
     const scroller = $('.xfer-scroller', stage), pages = createTransferPages(stage);
     const checked = name => !!fv(form, name)?.checked;
-    const titles = { jasoseo: '지원서 파일 저장', txt: 'TXT 저장', pdf: 'PDF 저장' };
     let current, blob, format, settings, stale = false;
     if (incoming) $('.xfer-input-file button', form).onclick = incoming.choose;
     if (reuse) ProjectForms.bindDeadline(form);

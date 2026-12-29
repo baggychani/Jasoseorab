@@ -317,13 +317,13 @@ textarea { resize: vertical; line-height: 1.65; }
 .save-ind[data-state="conflict"] { color: var(--bad); font-weight: 600; cursor: pointer; text-decoration: underline; }
 .save-ind[data-state="conflict"]::before { background: var(--bad); }
 
-#toast {
+.toast {
   position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px);
   background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 8px;
-  font-size: 13px; opacity: 0; pointer-events: none; transition: all .18s; z-index: 100;
+  font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 100;
 }
-#toast.show { opacity: 1; transform: translate(-50%, 0); }
-#toast.error { background: var(--bad); color: var(--bad-text); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.error { background: var(--bad); color: var(--bad-text); }
 
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; margin: 0 24px 12px; border-radius: 8px; font-size: 13px; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); }
@@ -384,7 +384,7 @@ mark { background: var(--warn-soft); color: inherit; padding: 0 1px; border-radi
 .nav-rail .save-ind::before { margin-right: 0; width: auto; height: auto; background: none; color: var(--ok); content: "✓"; font-size: 15px; font-weight: 700; }
 .nav-rail .save-ind:is([data-state="dirty"],[data-state="saving"])::before { content: "…"; color: var(--text-2); }
 .nav-rail .save-ind:is([data-state="error"],[data-state="conflict"],[data-state="recovery"])::before { content: "!"; color: var(--bad); }
-:root[data-theme="dark"] :is(.btn.danger-fill, #toast.error) { color: #28190a; }
+:root[data-theme="dark"] :is(.btn.danger-fill, .toast.error) { color: #28190a; }
 
 /* ---------- 스크롤바 때문에 화면이 흔들리지 않게 ----------
    스크롤되는 칸은 막대 자리를 처음부터 비워 둠 (막대는 내용이 넘칠 때만 그려지고, 평소엔 빈 자리).

@@ -730,12 +730,12 @@ const EditorSave = (() => {
       finishSnapshot(record, q);
       if (input?.isConnected && input.value.trim() === label) input.value = '';
       lastSaved = Date.now();
-      if (duplicate) toast(label ? `기존 버전 이름을 저장했습니다 · ${label}` : `이미 저장된 버전입니다 · ${entry.name || fmtTime(entry.t)}`);
-      else toast(label ? `버전 저장됨: ${label}` : '버전 저장됨');
+      if (duplicate) toast(label ? `기존 버전 이름을 저장했습니다 · ${label}` : `이미 저장된 버전입니다 · ${entry.name || fmtTime(entry.t)}`, '', record);
+      else toast(label ? `버전 저장됨: ${label}` : '버전 저장됨', '', record);
       if (curProject() === p && curQuestion() === q) refreshHistory();
       return true;
     }).catch(e => {
-      toast('버전 저장 실패: ' + e.message, 'error');
+      toast('버전 저장 실패: ' + e.message, 'error', record);
     });
     return trackVersion(request);
   }
@@ -789,6 +789,7 @@ const EditorSave = (() => {
 
   async function changeSnap(history, h, changes, control) {
     const { p, q } = history;
+    const source = { pid: p.id, qid: q.id };
     control.inert = true;
     try {
       const { entry } = await api('PUT', `/projects/${p.id}/history/${q.id}/${h.id}`, changes);
@@ -799,10 +800,10 @@ const EditorSave = (() => {
           if ('starred' in changes) focusSnap(history, h, 'star-snap');
         } else refreshHistory();
       }
-      if ('name' in changes) toast(entry.name ? '버전 이름을 저장했습니다' : '버전 이름을 지웠습니다');
+      if ('name' in changes) toast(entry.name ? '버전 이름을 저장했습니다' : '버전 이름을 지웠습니다', '', source);
       return true;
     } catch (e) {
-      toast('수정 기록을 변경하지 못했습니다: ' + e.message, 'error');
+      toast('수정 기록을 변경하지 못했습니다: ' + e.message, 'error', source);
       return false;
     } finally { control.inert = false; }
   }

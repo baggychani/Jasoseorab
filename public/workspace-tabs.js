@@ -403,7 +403,10 @@ const WorkspaceTabs = (() => {
     more.onclick = e => { if (e.target.closest('.btn')) more.open = false; };
     head.append(more);
     bindPrompt($('.q-prompt', tab.root));
-    pane.append(tab.root);
+    const notice = document.createElement('div');
+    notice.className = 'toast';
+    notice.setAttribute('role', 'status');
+    pane.append(tab.root, notice);
   }
 
   // 긴 질문은 두 줄만 보이고 누르면 펼친다. 글을 선택하려고 끈 때는 그대로 둔다.

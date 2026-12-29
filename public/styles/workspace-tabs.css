@@ -71,7 +71,18 @@ body.focus .tabbed { grid-template-columns: minmax(0, 1fr); }
 .tabbed .side-rail { flex-direction: column; justify-content: flex-start; padding: 10px 0; }
 .tabbed .side-rail .rail-tab { width: 34px; flex-direction: column; gap: 3px; padding: 6px 0 5px; font-size: 10.5px; }
 .tab-desk { min-height: 0; display: grid; grid-template-columns: var(--left-share) 0 minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); container-type: inline-size; }
-.tab-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size; }
+.tab-pane {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0; container: pane / inline-size;
+  position: relative; anchor-scope: --pane-footer;
+}
+/* 각 칸에서 도구가 줄바꿈되는 높이가 달라도 그 칸의 도구 바로 위에 띄운다. */
+.tab-pane > .toast {
+  position: absolute; width: max-content; max-width: calc(100% - 24px); text-align: center; text-wrap: balance;
+  bottom: 72px;
+  bottom: max(24px, anchor(--pane-footer top, 72px));
+}
+/* 백업 경고 등 공통 안내가 문항 알림과 동시에 뜨면 서로 가리지 않게 한다. */
+#app:has(.tab-pane > .toast.show) ~ #toast { top: 48px; bottom: auto; }
 .tab-strip { display: flex; flex: 1 1 60px; min-width: 60px; }
 .tab-pane .tab-strip .qlist {
   position: relative; display: flex; flex-direction: row; align-items: center; gap: 1px;
@@ -120,7 +131,7 @@ body.focus .tabbed { grid-template-columns: minmax(0, 1fr); }
 .tab-pane .answer-wrap :is(textarea, .answer-marks) { padding: 14px 16px; }
 .tab-pane .q-head { margin-bottom: 8px; }
 .tab-pane .meter-row { flex-wrap: wrap; gap: 2px 8px; }
-.tab-pane .ed-foot { padding-top: 5px; gap: 3px; }
+.tab-pane .ed-foot { padding-top: 5px; gap: 3px; anchor-name: --editor-footer, --pane-footer; }
 .tab-pane .ed-tools { gap: 0; }
 .tab-pane .ed-tools .tool { padding: 3px 5px; }
 @container pane (max-width: 480px) {

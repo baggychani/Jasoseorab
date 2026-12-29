@@ -61,12 +61,14 @@ function download(name, text, type = 'text/plain;charset=utf-8') {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
-function toast(msg, kind = '') {
-  const el = $('#toast');
+function toast(msg, kind = '', source) {
+  // 저장과 복사를 기다리는 사이에 선택한 문항이나 두 칸의 순서가 바뀔 수 있다.
+  const pane = source && S.tabs?.pair.find(t => t.pid === source.pid && t.qid === source.qid)?.pane;
+  const el = pane?.isConnected && !(kind === 'error' && $('#app').inert) ? $('.toast', pane) : $('#toast');
   el.textContent = msg;
-  el.className = `show ${kind}`;
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = ''; }, 2200);
+  el.className = `toast show ${kind}`;
+  clearTimeout(el._toastTimer);
+  el._toastTimer = setTimeout(() => { el.className = 'toast'; }, 2200);
 }
 
 // body가 File/Blob이면 그대로 보냄 (파일 올리기)
@@ -793,10 +795,9 @@ window.addEventListener('beforeunload', e => {
 
 function fv(form, name) { return form.elements.namedItem(name); }
 
-async function copyText(text) {
+async function copyText(text, source) {
   try {
     await navigator.clipboard.writeText(text);
-    toast('복사했습니다');
   } catch {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -806,9 +807,9 @@ async function copyText(text) {
     try { copied = document.execCommand('copy'); }
     catch { /* 브라우저가 대체 복사도 허용하지 않음 */ }
     finally { ta.remove(); }
-    if (copied) toast('복사했습니다');
-    else toast('복사하지 못했습니다. 원문을 선택해 직접 복사해 주세요.', 'error');
+    if (!copied) return toast('복사하지 못했습니다. 원문을 선택해 직접 복사해 주세요.', 'error', source);
   }
+  toast('복사했습니다', '', source);
 }
 
 // ---------- 이벤트 ----------
@@ -846,10 +847,10 @@ const ACTIONS = {
     const p = curProject();
     if (p) location.hash = '#/export/' + p.id;
   },
-  'copy-answer': () => copyText(normText(curQuestion()?.content || '')),
+  'copy-answer': () => copyText(normText(curQuestion()?.content || ''), S.current),
   'copy-text': (el) => {
     const q = findProject(el.dataset.pid)?.questions.find((x) => x.id === el.dataset.qid);
-    if (q) copyText(normText(q.content));
+    if (q) copyText(normText(q.content), el.dataset);
   },
   focus: () => { document.body.classList.toggle('focus'); scheduleMarks(); $('#ed')?.focus(); },
   'font-toggle': () => {

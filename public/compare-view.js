@@ -153,8 +153,9 @@ function openComparison(p, q, h) {
       if (modal.isConnected) { modal.ariaBusy = 'false'; closeModal(); }
       if (curProject() === p && curQuestion() === q) refreshHistory();
       if (S.conflict || !findProject(p.id)) return;
-      if (S.dirty.has(p.id)) toast('본문에 반영했습니다. 서버 저장을 재시도 중입니다.', 'error');
-      else toast(all ? '이전 버전을 복원했습니다.' : '선택한 부분을 본문에 반영했습니다.');
+      const source = { pid: p.id, qid: q.id };
+      if (S.dirty.has(p.id)) toast('본문에 반영했습니다. 서버 저장을 재시도 중입니다.', 'error', source);
+      else toast(all ? '이전 버전을 복원했습니다.' : '선택한 부분을 본문에 반영했습니다.', '', source);
     } catch (e) { toast('본문에 반영하지 못했습니다. ' + e.message, 'error'); }
     finally { modal.ariaBusy = 'false'; }
   }

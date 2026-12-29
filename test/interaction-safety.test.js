@@ -310,6 +310,61 @@ test('목록 설정은 없어진 지원서나 임시본을 덮어쓰지 않는�
   assert.equal(p.name, 'A');
 });
 
+test('두 칸에서 저장과 복사를 연달아 해도 각각 시작한 문항에 알림이 남는다', async () => {
+  const { ctx, run, nodes, S, actions } = page();
+  const timers = new Set();
+  ctx.setTimeout = fn => { timers.add(fn); return fn; };
+  ctx.clearTimeout = fn => timers.delete(fn);
+  ctx.crypto = {};
+  ctx.JasoDrafts = require('../public/draft-store');
+  ctx.api = async () => ({ duplicate: true, entry: { name: '초안' } });
+  ctx.navigator.clipboard = { writeText: async text => assert.equal(text, '둘째 답변') };
+  const save = run(script('editor-save') + '\nEditorSave');
+  const left = {}, right = {};
+  const tab = (qid, notice) => ({
+    pid: 'A', qid, pane: { isConnected: true, querySelector: key => key === '.toast' && notice },
+  });
+  const a = tab('q', left), b = tab('r', right);
+  S.projects = [{ id: 'A', questions: [{ id: 'q', content: '첫 답변' }, { id: 'r', content: '둘째 답변' }] }];
+  S.tabs = { active: a, pair: [a, b] };
+  S.current = { pid: 'A', qid: 'q' };
+  const pending = save.checkpoint();
+  S.tabs.active = b;
+  S.current = { pid: 'A', qid: 'r' };
+  const copying = actions['copy-answer']();
+  S.tabs.pair.reverse();
+  await Promise.all([pending, copying]);
+  assert.equal(left.textContent, '이미 저장된 버전입니다 · 초안');
+  assert.equal(right.textContent, '복사했습니다');
+  assert.equal(nodes['#toast'].textContent, undefined);
+  assert.equal(timers.size, 2);
+  for (const hide of timers) hide();
+  assert.doesNotMatch(left.className + right.className, /show/);
+});
+
+test('같은 문항 ID도 지원서별로 구분하고, 공통 안내와 대화상자 오류는 창에 표시한다', async () => {
+  const { ctx, nodes, S } = page();
+  const first = {}, second = {};
+  const tab = (pid, notice) => ({ pid, qid: 'q', pane: { isConnected: true, querySelector: () => notice } });
+  const a = tab('A', first), b = tab('B', second);
+  S.tabs = { active: a, pair: [a, b] };
+  const source = { pid: 'B', qid: 'q' };
+  await ctx.copyText('둘째 지원서', source);
+  assert.match(second.textContent, /복사하지 못했습니다/);
+  assert.match(second.className, /error/);
+  assert.equal(first.textContent, undefined);
+  ctx.toast('백업 중');
+  assert.equal(nodes['#toast'].textContent, '백업 중');
+  nodes['#app'].inert = true;
+  ctx.toast('버전 저장 실패', 'error', source);
+  assert.equal(nodes['#toast'].textContent, '버전 저장 실패');
+  nodes['#app'].inert = false;
+  b.pane.isConnected = false;
+  ctx.toast('닫은 문항의 저장 결과', '', source);
+  assert.equal(nodes['#toast'].textContent, '닫은 문항의 저장 결과');
+  assert.match(second.textContent, /복사하지 못했습니다/);
+});
+
 test('복사 실패와 첨삭 취소를 알리고, 내보내기는 저장 충돌 중에도 먼저 미리보기를 연다', async () => {
   const { ctx, run, nodes, root, S, actions } = page();
   await ctx.copyText('text');

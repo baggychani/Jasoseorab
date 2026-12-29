@@ -71,7 +71,9 @@ function startInlineMemo(el) {
     if (!(e.ctrlKey || e.metaKey) || e.code !== 'KeyS') return;
     e.preventDefault();
     e.stopPropagation();
-    if (!e.isComposing) requireSaved().then(() => toast('메모를 저장했습니다'), err => toast(err.message, 'error'));
+    if (e.isComposing) return;
+    const source = S.current;
+    requireSaved().then(() => toast('메모를 저장했습니다', '', source), err => toast(err.message, 'error', source));
   });
   editor.focus();
   section.scrollIntoView({ block: 'nearest' });
@@ -232,7 +234,7 @@ function showComment(q, c) {
 function selectedPassage() {
   const ed = $('#ed');
   const start = ed.selectionStart, quote = ed.value.slice(start, ed.selectionEnd);
-  if (!quote.trim()) { toast('먼저 본문에서 첨삭할 부분을 선택하세요.'); ed.focus(); return null; }
+  if (!quote.trim()) { toast('먼저 본문에서 첨삭할 부분을 선택하세요.', '', S.current); ed.focus(); return null; }
   return { start, quote };
 }
 

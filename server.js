@@ -483,6 +483,10 @@ async function api(req, res, pathname, query) {
     const archive = await serial(() => createBackup(root));
     return archive.send(res);
   }
+  if (parts[0] === 'backup' && parts.length === 2 && m === 'POST') {
+    const { backupApi } = require('./backup-api');
+    return send(res, 200, await backupApi(req, parts[1], query, stores, LOCAL_BACKUPS, serial));
+  }
   // 현재 지원서·소재·스펙만 내보내는 기존 JSON
   if (parts[0] === 'export' && m === 'GET') {
     const all = { exportedAt: new Date().toISOString(), projects: await projectStore.listProjects(), materials: await lists.readList('materials'), specs: await lists.readList('specs') };

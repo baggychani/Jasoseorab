@@ -2,7 +2,7 @@
 
 // .jasoseo 한 건에는 양식과 선택한 답변·링크만 담는다. 백업·보관본과는 별개다.
 const JasoseoFile = (() => {
-  const deadline = typeof module === 'undefined' ? JasoDeadline : require('./deadline');
+  const schema = typeof module === 'undefined' ? JasoProjectSchema : require('./project-schema');
   const MAX_BYTES = 5 * 1024 * 1024;
   const MAX_QUESTIONS = 500;
   const defaults = { unit: 'bytes', min: 0, max: 1000, enc: 'utf8', nl: 1 };
@@ -60,10 +60,11 @@ const JasoseoFile = (() => {
     text(p.name, '기관·회사명', 1024);
     if (!p.name.trim()) throw new Error('기관·회사명을 입력해 주세요.');
     text(p.role, '지원 직종·분야', 1024);
-    if (!deadline.isValid(p.deadline)) throw new Error('마감 날짜와 시간을 확인해 주세요.');
+    if (schema.invalidDate('deadline', p.deadline)) throw new Error('마감 날짜와 시간을 확인해 주세요.');
     if (Object.hasOwn(p, 'url')) checkLink(p.url);
     checkLimit(p.defaultLimit, '기본 분량 기준');
     checkQuestions(p.questions);
+    if (!schema.validQuestions(p.questions, { identified: false })) throw new Error('지원서 문항 형식이 올바르지 않습니다.');
     const keys = ['title', 'prompt', 'limit'];
     if (file.answers) keys.push('content');
     for (const [i, q] of p.questions.entries()) {
@@ -93,7 +94,7 @@ const JasoseoFile = (() => {
     const base = copyLimit(p.defaultLimit);
     const limits = [base, ...p.questions.map(q => copyLimit(q.limit, base))];
     return {
-      deadline: !deadline.isValid(p.deadline ?? ''),
+      deadline: schema.invalidDate('deadline', p.deadline ?? ''),
       limit: limits.some(limit => usableLimit(limit) !== limit),
     };
   }
@@ -104,7 +105,7 @@ const JasoseoFile = (() => {
     const defaultLimit = limits ? copyLimit(p.defaultLimit) : copyLimit({ unit: 'none' });
     const due = p.deadline ?? '';
     const project = {
-      name: p.name, role: p.role ?? '', deadline: deadline.isValid(due) ? due : '',
+      name: p.name, role: p.role ?? '', deadline: schema.invalidDate('deadline', due) ? '' : due,
       ...(link === true && p.url ? { url: p.url } : {}),
       defaultLimit: usableLimit(defaultLimit),
       questions: p.questions.map(q => ({
@@ -140,7 +141,7 @@ const JasoseoFile = (() => {
     };
   }
 
-  return { MAX_BYTES, pack, repairs, parse, toProject };
+  return { MAX_BYTES, pack, repairs, parse, toProject, checkLink };
 })();
 
 if (typeof module !== 'undefined') module.exports = JasoseoFile;

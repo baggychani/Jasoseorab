@@ -285,11 +285,11 @@ const renderNewProject = (() => {
       form.inert = true;
       next.textContent = '만드는 중…';
       try {
-        const p = normalizeProject(await api('POST', '/projects', body));
-        S.projects.push(p);
+        const p = WorkspaceState.addProject(await api('POST', '/projects', body));
         if (!form.isConnected) return renderNav();
         history.replaceState(null, '', `#/p/${p.id}`);
         await route();
+        if (typeof Calendar !== 'undefined') Calendar.check();
         toast('지원서를 만들었습니다');
       } catch (err) {
         saving = false;

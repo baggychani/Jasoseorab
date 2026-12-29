@@ -163,7 +163,7 @@ const renderTransfer = (() => {
           <span>${answerCount ? `작성한 답변이 ${answerCount}개 들어 있어요.` : '지원서 양식만 들어 있어요.'}</span>
           <button type="button" class="link-btn">다른 파일 선택</button>
         </div>`
-      : `<h2>새 지원 정보</h2>${ProjectForms.projectFields(source)}`;
+      : `<h2>새 지원 정보</h2>${ProjectForms.projectFields({ ...source, resultDate: '', interviewDate: '' })}`;
     const help = exporting ? '메모, 첨삭, 첨부파일과 수정 기록은 제외해요.'
       : reuse ? '문항과 분량 기준을 유지하고 빈 답변으로 시작해요. 원본은 그대로 남아요.'
       : '같은 이름의 지원서가 있어도 별도로 추가해요.';
@@ -257,9 +257,9 @@ const renderTransfer = (() => {
       reload.disabled = true;
       try {
         await requireSaved();
-        const latest = normalizeProject(await api('GET', '/projects/' + source.id));
+        const project = await api('GET', '/projects/' + source.id);
         if (!root.isConnected) return;
-        Object.assign(findProject(source.id) || {}, latest);
+        const latest = WorkspaceState.applyProject(findProject(source.id) || { id: source.id }, project);
         const saved = { ...settings, format, url: source.url };
         workspace(root, mode, structuredClone(latest), null, saved);
       } catch (e) {
@@ -389,8 +389,11 @@ const renderTransfer = (() => {
 
     async function create() {
       const project = JasoseoFile.toProject(current, { answers: current.answers, link: true });
-      const p = normalizeProject(await api('POST', '/projects', project));
-      if (!findProject(p.id)) S.projects.push(p);
+      if (reuse) {
+        const { resultDate, interviewDate } = ProjectForms.readProjectFields(form);
+        Object.assign(project, { resultDate, interviewDate });
+      }
+      const p = WorkspaceState.addProject(await api('POST', '/projects', project));
       if (!root.isConnected) return renderNav();
       history.replaceState(null, '', '#/p/' + p.id);
       await route();

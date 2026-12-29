@@ -31,6 +31,11 @@ const changed = () => new Error('백업 중 파일이 변경됐습니다. 저장
 const tooLarge = () => new Error('ZIP 백업 한도(4GB 미만, 65,534개 항목 이하)를 넘었습니다. 데이터 폴더를 직접 복사해 주세요.');
 const identity = (s) => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join(':');
 
+function safeBackupName(name) {
+  return !!name && name.length <= 255 && !/[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(name)
+    && !/^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)/i.test(name);
+}
+
 // 폴더 링크, 장치 이름, 경로 탈출, Windows에서 같은 이름으로 풀리는 항목을 거부한다.
 async function inventory(root) {
   const entries = [];
@@ -42,8 +47,7 @@ async function inventory(root) {
       const next = rel ? rel + '/' + name : name;
       if (ignoreDataFile(next)) continue;
       const key = name.normalize('NFC').toUpperCase();
-      if (names.has(key) || /[<>:"/\\|?*\x00-\x1f]|[. ]$/.test(name)
-          || /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)/.test(key)) {
+      if (names.has(key) || !safeBackupName(name)) {
         throw new Error('Windows에서 안전하게 풀 수 없는 이름이 있습니다. ' + name);
       }
       names.add(key);
@@ -164,4 +168,4 @@ async function createBackup(dataDir) {
   return { path: file, size, dispose, send };
 }
 
-module.exports = { createBackup };
+module.exports = { createBackup, safeBackupName, ROOTS };

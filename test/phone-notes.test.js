@@ -256,6 +256,25 @@ test('한 번에 온 여러 칸은 칸마다 견주어 겹친 칸만 묻고, 지
   assert.deepEqual([back.role, back.deadline || ''], ['PC에서 바꾼 직무', '']);
 });
 
+test('발표일과 면접일을 따로 연동하고 잘못된 일정은 다른 칸을 막지 않는다', async t => {
+  const s = await setup(t);
+  const note = await s.send({ kind: 'project.update', projectId: P,
+    base: { resultDate: '', interviewDate: '', role: '다른 직무' },
+    next: { resultDate: '2027-02-29', interviewDate: '2027-03-07T09:00', role: '지원 분야' } });
+  await s.take();
+  const now = await s.project();
+  assert.equal(now.interviewDate, '2027-03-07T09:00');
+  assert.equal(now.resultDate, undefined);
+  const { asks } = await s.phone.state();
+  assert.deepEqual(asks.map(a => [a.field, a.reason]), [['resultDate', 'invalid'], ['role', 'both']]);
+  await assert.rejects(s.phone.choose({ id: note.id, field: 'resultDate', use: 'phone', seen: '' }), { status: 409 });
+  await s.phone.choose({ id: note.id, field: 'role', use: 'phone', seen: now.role });
+  assert.equal((await s.project()).role, '지원 분야');
+  await s.send({ kind: 'project.update', projectId: P, base: { interviewDate: now.interviewDate }, next: { interviewDate: null } });
+  await s.take();
+  assert.equal((await s.project()).interviewDate, '');
+});
+
 const plainMark = { name: '', starred: false };
 const mark = (s, more) => s.send({ kind: 'history.mark', projectId: P, questionId: Q, snapshotId: 'local-1', addressed: true,
   content: FIRST, base: plainMark, next: { name: '검토 전', starred: true }, ...more });

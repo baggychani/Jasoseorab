@@ -57,8 +57,12 @@ const ProjectForms = (() => {
       <label class="field"><span class="f-label">지원 직종 · 분야</span><input name="role" ${field('role', '예) 교육 (초등교육)')}></label>
     </div>
     <div class="mat-row">
-      <div class="field"><span class="f-label">마감</span>${deadlineFields(project?.deadline)}</div>
+      ${deadlineFields('dl', project?.deadline)}
       <label class="field"><span class="f-label">지원 페이지 링크</span><input name="url" type="url" ${field('url', 'https://')}></label>
+    </div>
+    <div class="mat-row">
+      ${deadlineFields('result', project?.resultDate)}
+      ${deadlineFields('interview', project?.interviewDate)}
     </div>`;
   }
 
@@ -67,7 +71,9 @@ const ProjectForms = (() => {
       name: fv(form, 'name').value.trim(),
       role: fv(form, 'role').value.trim(),
       url: fv(form, 'url').value.trim(),
-      deadline: readDeadline(form),
+      deadline: readDeadline(form, 'dl'),
+      resultDate: readDeadline(form, 'result'),
+      interviewDate: readDeadline(form, 'interview'),
       defaultLimit: readLimit(form),
     };
   }
@@ -105,8 +111,10 @@ const ProjectForms = (() => {
     ${byteHelp || '<p class="f-hint bytes-only">사이트마다 계산법이 달라요. 처음 한 번은 지원 사이트에 붙여 넣어 숫자를 맞춰 보세요.</p>'}`;
   }
 
-  // 마감: 날짜 + 시 + 분(5분 단위, 그리고 59분). 저장 형식은 그대로 'YYYY-MM-DDTHH:MM' 또는 날짜만 'YYYY-MM-DD'
-  function deadlineFields(value = '') {
+  // 세 일정 모두 마감과 같은 형식으로 저장한다. 시간 없이 날짜만 지정할 수도 있다.
+  const dateLabels = { dl: '마감', result: '서류 발표', interview: '면접' };
+  function deadlineFields(key, value = '') {
+    const label = dateLabels[key];
     const [date = '', time = ''] = String(value).split('T');
     const [h = '', m = ''] = time ? time.split(':') : [];
     const mins = [...Array(12)].map((_, i) => pad(i * 5)).concat('59');
@@ -115,41 +123,55 @@ const ProjectForms = (() => {
       mins.sort();
     }
     // Chromium의 날짜 입력은 max의 연도 자릿수에 맞춰 다음 칸으로 넘어간다.
-    return `<div class="dl-row">
-      <input name="dl-date" type="date" min="0001-01-01" max="9999-12-31" value="${esc(date)}" aria-label="마감 날짜" ${h ? 'required' : ''}>
-      <select name="dl-hour" aria-label="마감 시">${opt('', '시간 없음', h)}${[...Array(24)].map((_, i) => opt(pad(i), `${pad(i)}시`, h)).join('')}</select>
-      <select name="dl-min" aria-label="마감 분" ${h ? '' : 'disabled'}>${mins.map((x) => opt(x, `${x}분`, m || '00')).join('')}</select>
+    return `<div class="field">
+      <div class="f-label dl-label">${label}<button type="button" class="link-btn" data-clear-date="${key}" aria-label="${label} 일정 지우기">지우기</button></div>
+      <div class="dl-row">
+        <input name="${key}-date" type="date" min="0001-01-01" max="9999-12-31" value="${esc(date)}" aria-label="${label} 날짜" ${h ? 'required' : ''}>
+        <select name="${key}-hour" aria-label="${label} 시">${opt('', '시간 없음', h)}${[...Array(24)].map((_, i) => opt(pad(i), `${pad(i)}시`, h)).join('')}</select>
+        <select name="${key}-min" aria-label="${label} 분" ${h ? '' : 'disabled'}>${mins.map((x) => opt(x, `${x}분`, m || '00')).join('')}</select>
+      </div>
     </div>`;
   }
 
-  function syncDeadline(form) {
-    const date = fv(form, 'dl-date'), hour = fv(form, 'dl-hour'), minute = fv(form, 'dl-min');
+  function syncDeadline(form, key) {
+    const date = fv(form, key + '-date'), hour = fv(form, key + '-hour'), minute = fv(form, key + '-min');
     minute.disabled = !hour.value;
     date.required = !!hour.value;
     let error = '';
-    if (date.required && !date.value) error = '마감 시각을 지정하려면 날짜도 입력해 주세요.';
-    else if (!JasoDeadline.isValid(readDeadline(form))) error = '마감 날짜와 시각을 확인해 주세요. 연도는 네 자리로 입력해 주세요.';
+    if (date.required && !date.value) error = dateLabels[key] + ' 시각을 지정하려면 날짜도 입력해 주세요.';
+    else if (!JasoDeadline.isValid(readDeadline(form, key))) error = dateLabels[key] + ' 날짜와 시각을 확인해 주세요. 연도는 네 자리로 입력해 주세요.';
     date.setCustomValidity(error);
     return date;
   }
 
   function bindDeadline(form) {
     const update = ({ target }) => {
-      if (target.name?.startsWith('dl-')) syncDeadline(form);
+      const key = target.name?.split('-')[0];
+      if (Object.hasOwn(dateLabels, key)) syncDeadline(form, key);
     };
+    form.addEventListener('click', ({ target }) => {
+      const key = target.dataset.clearDate;
+      if (!Object.hasOwn(dateLabels, key)) return;
+      fv(form, key + '-hour').value = '';
+      fv(form, key + '-min').value = '00';
+      const date = fv(form, key + '-date');
+      date.value = '';
+      date.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     form.addEventListener('input', update);
     form.addEventListener('change', update);
   }
 
   function validateDeadline(form) {
     // 일부만 입력한 날짜는 value가 비어 있어도 브라우저의 badInput 검사를 통과하지 못한다.
-    return syncDeadline(form).reportValidity();
+    return Object.keys(dateLabels).every(key => !fv(form, key + '-date') || syncDeadline(form, key).reportValidity());
   }
 
-  function readDeadline(form) {
-    const date = fv(form, 'dl-date').value, h = fv(form, 'dl-hour').value;
+  function readDeadline(form, key) {
+    const date = fv(form, key + '-date')?.value;
     if (!date) return '';
-    return h ? `${date}T${h}:${fv(form, 'dl-min').value || '00'}` : date;
+    const h = fv(form, key + '-hour').value;
+    return h ? `${date}T${h}:${fv(form, key + '-min').value || '00'}` : date;
   }
 
   function readLimit(form) {
@@ -340,7 +362,7 @@ const ProjectForms = (() => {
       const target = targetOf(el.closest('form'));
       if (!target?.q) return;
       const { p, q: { id: qid } } = target;
-      S.edited.delete(`${p.id}/${qid}`);
+      WorkspaceState.markEdited(p.id, qid, false);
       p.questions = p.questions.filter((x) => x.id !== qid);
       markDirty(p);
       closeModal({ saved: true });
@@ -348,7 +370,7 @@ const ProjectForms = (() => {
         WorkspaceTabs.close(S.tabs.active);
         return;
       }
-      S.current = { pid: p.id, qid: null };
+      WorkspaceState.selectQuestion(p.id, null);
       location.hash = `#/p/${p.id}`;
       if (S.route.qid !== qid) renderProject();
     },

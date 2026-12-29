@@ -87,7 +87,7 @@ const LibraryDrafts = (() => {
           // 저장은 됐는데 창이 닫혀 남은 임시본. 그대로 두면 그 항목을 지운 뒤에 되살아난다. 더 쓴 글이 있을 때만 이어받는다.
           if (type === 'materials' && item.updatedAt > (S[type][index].updatedAt || 0)) {
             delete item.draft;
-            S[type][index] = item;
+            WorkspaceState.replaceItem(type, index, item);
             markListDirty(type);
             if (link) attach(item.id, link);
           } else localStorage.removeItem(key); // 이어받은 글은 저장된 것을 다음에 확인하고 치운다
@@ -189,7 +189,7 @@ const LibraryDrafts = (() => {
     }
     const index = S[type].findIndex(x => x.id === id), stored = S[type][index];
     delete item.draft;
-    S[type][index] = item;
+    WorkspaceState.replaceItem(type, index, item);
     // 저장 요청이 오가는 사이에 더 쓴 글은 평소의 자동 저장이 이어받는다.
     if (JSON.stringify(stored) !== JSON.stringify(item) && markListDirty(type) === false) {
       entries.delete(id); // 목록 임시본을 쓰지 못하면 원래 글의 브라우저 사본을 남긴다.

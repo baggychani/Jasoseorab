@@ -63,14 +63,16 @@ function browser(db, owner, api, { dataDir = 'folder', folderId = '', locks = { 
     structuredClone, render: noop, closeModal: noop, editingModal: noop, openModal: html => { context.modal = html; },
     fmtTime: String, esc: String, deleteButton: () => '',
     events, Blob, S, project, question, api, ACTIONS: {}, setTimeout: noop, clearTimeout: noop,
-    normalizeProject: p => p,
+    normalizeProject: p => p, WorkspaceState: require('../public/workspace-state').create(S, p => p),
+    JasoProjectSchema: require('../public/project-schema'),
     findProject: pid => S.projects.find(p => p.id === pid),
     curProject: () => project, curQuestion: () => question,
     uid: () => String(++id), pad: String, toast: noop, $$: () => [],
     window: { addEventListener: (name, fn) => { events[name] = fn; } },
     document: { visibilityState: 'visible', addEventListener: noop },
   };
-  const source = fs.readFileSync(require.resolve('../public/editor-save.js'), 'utf8');
+  const source = ['editor-history', 'editor-recovery', 'editor-save']
+    .map(name => fs.readFileSync(require.resolve('../public/' + name + '.js'), 'utf8')).join('\n');
   vm.runInNewContext(source + '\nObject.assign(globalThis, EditorSave);', context);
   return context;
 }
@@ -486,6 +488,68 @@ test('서버와 일치하는 닫힌 창의 임시본만 정리하고 붙여넣�
   assert.ok(db.getItem('draft:p'));
   assert.equal(next.S.recoveryDrafts.get('p').length, 1);
   assert.equal(next.S.recoveryDrafts.get('p')[0].value.pastes.length, 1);
+});
+
+test('문항 형식이 손상된 임시본은 지우지 않고 같은 지원서의 다른 사본을 확인한다', async () => {
+  const db = memory();
+  const bad = browser(db, 'bad'), good = browser(db, 'good');
+  bad.project.questions.push({ id: 'q', content: '중복 문항' });
+  bad.markDirty(bad.project);
+  good.question.content = '정상 원고';
+  good.markDirty(good.project);
+  const page = browser(db, 'reader');
+  await page.loadRecoveryDrafts();
+  assert.equal(page.S.recoveryDrafts.get('p').length, 1);
+  assert.match(page.recoveryBanner(page.project), /정상 원고/);
+  assert.equal(db.length, 2);
+});
+
+test('다른 부분이 같아도 발표·면접 일정만 바뀌거나 비운 임시본을 확인하고 복구한다', async () => {
+  for (const [key, previous, changed] of [
+    ['resultDate', '', '2027-01-03'],
+    ['interviewDate', '2027-01-10T15:00', '2027-01-10T15:30'],
+    ['resultDate', '2027-01-03', ''],
+  ]) {
+    const db = memory(), writes = [];
+    const writer = browser(db, 'writer');
+    writer.project[key] = changed;
+    writer.markDirty(writer.project);
+    const page = browser(db, 'reader', async (method, route, data) => {
+      writes.push([method, route, data[key]]);
+      return { updatedAt: 2 };
+    });
+    page.project[key] = previous;
+    page.$ = () => ({ value: '0' });
+    page.renderProject = () => {};
+    await page.loadRecoveryDrafts();
+    assert.equal(page.S.recoveryDrafts.get('p').length, 1);
+    assert.ok(page.recoveryBanner(page.project).includes(changed || '삭제'));
+    await assert.rejects(page.requireSaved(), /임시본/);
+    assert.equal(writes.length, 0);
+    await page.ACTIONS['draft-restore']({ closest: () => ({}) });
+    assert.deepEqual(writes, [['PUT', '/projects/p', changed]]);
+    assert.equal(page.project[key], changed);
+    assert.equal(db.length, 0);
+  }
+});
+
+test('일정 필드가 없는 구버전 임시본을 복구할 때 현재 발표·면접 일정은 유지한다', async () => {
+  const db = memory(), writes = [];
+  db.setItem('draft:p:old', JSON.stringify({
+    t: 1, project: { id: 'p', questions: [{ id: 'q', content: '예전 본문' }] },
+  }));
+  const page = browser(db, 'reader', async (_, route, data) => {
+    writes.push([route, data.resultDate, data.interviewDate, data.questions[0].content]);
+    return { updatedAt: 2 };
+  });
+  page.project.resultDate = '2027-01-03';
+  page.project.interviewDate = '2027-01-10T15:30';
+  page.$ = () => ({ value: '0' });
+  page.renderProject = () => {};
+  await page.loadRecoveryDrafts();
+  await page.ACTIONS['draft-restore']({ closest: () => ({}) });
+  assert.deepEqual(writes, [['/projects/p', '2027-01-03', '2027-01-10T15:30', '예전 본문']]);
+  assert.equal(db.length, 0);
 });
 
 test('출처를 모르는 옛 자동 기록은 사용자가 고른 뒤에만 수정 기록에 추가한다', async () => {

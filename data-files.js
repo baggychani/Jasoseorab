@@ -3,6 +3,7 @@
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { ID_RE } = require('./public/project-schema');
 
 async function readJSON(file, fallback) {
   try {
@@ -81,7 +82,6 @@ function stamp() {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
-const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 function safeId(id) {
   if (!ID_RE.test(String(id || ''))) throw httpError(400, '잘못된 ID');
   return id;

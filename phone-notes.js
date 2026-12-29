@@ -14,10 +14,9 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const JasoWriting = require('./public/writing');
-const JasoDeadline = require('./public/deadline');
+const { dateLabels, invalidDate, validArchiveTime, validId, validProject } = require('./public/project-schema');
 const NoteEditor = require('./public/note-editor');
-const { ID_RE, httpError } = require('./data-files');
-const { validArchiveTime } = require('./project-store');
+const { httpError } = require('./data-files');
 
 const MAILBOX = 'Jasoseorab-Phone';
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -27,10 +26,10 @@ const NOTE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const text = v => typeof v === 'string';
 const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const strings = v => Array.isArray(v) && v.every(text);
-const ids = v => strings(v) && v.every(id => ID_RE.test(id));
+const ids = v => Array.isArray(v) && v.every(validId);
 const fields = (names, rest) => ({ ...Object.fromEntries(names.split(' ').map(name => [name, text])), ...rest });
 const FIELDS = {
-  project: fields('name role deadline url memo status', { pinned: v => typeof v === 'boolean', archivedAt: validArchiveTime, defaultLimit: plain }),
+  project: fields('name role deadline resultDate interviewDate url memo status', { pinned: v => typeof v === 'boolean', archivedAt: validArchiveTime, defaultLimit: plain }),
   question: fields('title prompt content memo status', { limit: plain, materialIds: ids }),
   material: fields('title period role situation action result lesson notes', { tags: strings }),
   spec: fields('kind name language grade major2 minor score issuer number date end expires hours notes'),
@@ -82,7 +81,7 @@ function parse(raw) {
   const note = { id: raw.id, kind: raw.kind, type, after: raw.after || null, at: Number.isFinite(raw.at) ? raw.at : 0 };
   const keys = mark ? ['projectId', 'questionId', 'snapshotId'] : type === 'question' ? ['projectId', 'questionId'] : type === 'project' ? ['projectId'] : ['itemId'];
   for (const key of keys) {
-    if (!text(raw[key]) || !ID_RE.test(raw[key])) return null;
+    if (!validId(raw[key])) return null;
     note[key] = raw[key];
   }
   if (mark) {
@@ -99,9 +98,8 @@ function parse(raw) {
     if (type === 'project') {
       if (Object.hasOwn(item, 'archivedAt') && !validArchiveTime(item.archivedAt)) return null;
       item.questions ??= [];
-      if (!Array.isArray(item.questions) || item.questions.some(q => !plain(q) || !text(q.id) || !ID_RE.test(q.id))) return null;
-      if (what === 'create' && (new Set(item.questions.map(q => q.id)).size !== item.questions.length ||
-          item.questions.some(q => !validFields('question', q)))) return null;
+      if (!validProject({ id: note.projectId, ...item }, note.projectId)) return null;
+      if (what === 'create' && item.questions.some(q => !validFields('question', q))) return null;
     }
     return { ...note, [what]: true, [whole]: item };
   }
@@ -278,7 +276,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       const why = !untouched ? 'both'
         : locked && LOCKED.includes(field) ? 'submitted'
         : embedsGone(type, field, now[field], next[field]) ? 'photo'
-        : field === 'deadline' && !JasoDeadline.isValid(next[field]) ? 'invalid' : '';
+        : invalidDate(field, next[field]) ? 'invalid' : '';
       if (!why) set.push(field);
       else if (!quiet(type, field)) { keep.push(field); reason ||= why; }
     }
@@ -327,7 +325,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     if (keep.includes('content')) await keepText(note, next.content ?? '', '핸드폰에서 고친 글 · 고르기 전');
     const reason = locked && keep.some(f => LOCKED.includes(f)) ? 'submitted'
       : keep.some(f => embedsGone(type, f, item[f], next[f])) ? 'photo'
-      : keep.includes('deadline') && !JasoDeadline.isValid(next.deadline) ? 'invalid' : 'both';
+      : keep.some(field => invalidDate(field, next[field])) ? 'invalid' : 'both';
     return { ...outcome(note, keep, reason), existed: true };
   }
   // 문항 본문은 수정 기록에, 그 밖의 칸은 지원서 전체를 보관본에 남긴 뒤 저장한다.
@@ -353,7 +351,9 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
   const opOf = note => ({ id: note.id, kind: note.kind, at: note.at, ...where(note) });
 
   async function makeProject({ projectId, next: { updatedAt, ...next } }) {
-    if (next.deadline != null && !JasoDeadline.isValid(next.deadline)) next.deadline = '';
+    for (const field of Object.keys(dateLabels)) {
+      if (Object.hasOwn(next, field) && invalidDate(field, next[field])) next[field] = '';
+    }
     await projectStore.updateProject(projectId, { ...next, id: projectId });
   }
   // PC에서 그 뒤에 고친 글이면 버리지 않고 핸드폰에 돌려준다(chosen · changed).
@@ -539,7 +539,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     const asking = row?.result === 'kept' && row.keep.includes(field), settled = !!item && same(type, field, item[field], next[field]);
     if (use === 'phone' && !settled) {
       const reason = !item ? 'gone' : lockedNow(at, field) ? 'submitted' : !same(type, field, item[field], note.seen) ? 'changed'
-        : field === 'deadline' && !JasoDeadline.isValid(next.deadline) ? 'invalid' : !asking && row && row.t > note.at ? 'late' : '';
+        : invalidDate(field, next[field]) ? 'invalid' : !asking && row && row.t > note.at ? 'late' : '';
       if (reason) return { result: 'chosen', reason };
       await usePhone(`${note.id}-${field}`, at, field, next);
     }
@@ -689,7 +689,9 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
       if (keep.length < row.keep.length) settled.push({ ...row, keep, result: keep.length ? 'kept' : 'chosen', use: 'same' });
       // PC에서 지웠던 글을 되살렸으면 두 글을 견주어 고른다.
       for (const field of keep) asks.push({
-        ...describe(row, at), field, reason: !item ? 'gone' : row.reason === 'gone' ? 'both' : row.reason, locked: !!item && lockedNow(at, field),
+        ...describe(row, at), field, locked: !!item && lockedNow(at, field),
+        reason: !item ? 'gone' : invalidDate(field, row.want[field]) ? 'invalid'
+          : row.reason === 'gone' || row.reason === 'invalid' ? 'both' : row.reason,
         now: item ? item[field] ?? emptyOf(type, field) : null, nowAt: item?.updatedAt || project?.updatedAt || 0, want: row.want[field],
       });
     }
@@ -750,7 +752,7 @@ function createPhoneNotes({ root, dirs, projectStore, lists, trash, log }) {
     if (use === 'phone') {
       if (!item) throw httpError(409, 'PC에서 지운 글이라 넣을 곳이 없어요. 휴지통에서 되살린 뒤 다시 골라 주세요.');
       if (lockedNow(at, field)) throw httpError(409, '제출한 지원서예요. 상태를 ‘작성 중’으로 바꾼 뒤 다시 골라 주세요.');
-      if (field === 'deadline' && !JasoDeadline.isValid(row.want.deadline)) throw httpError(409, '마감 날짜가 올바르지 않아 넣을 수 없어요.');
+      if (invalidDate(field, row.want[field])) throw httpError(409, `${dateLabels[field]} 날짜가 올바르지 않아 넣을 수 없어요.`);
       await usePhone(`${id}-${field}`, at, field, row.want);
     }
     await picked(known, row, at, field, use);

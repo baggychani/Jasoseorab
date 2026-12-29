@@ -1,4 +1,4 @@
-# 자소서랍 1.5.0 구조 정리
+# 자소서랍 코드 구조
 
 홈 제목은 히조이 600, 24px 인사말로 표시한다. 펼친 메뉴와 접힌 메뉴는 같은 순서로 만든다. 보관함의 만료 일정은 오늘부터 내년 같은 날까지 포함하며 2월 29일이라면 다음 해 2월 말까지다. 홈 알림은 만료 전 90일부터 만료 후 30일까지 유지한다.
 
@@ -8,7 +8,12 @@
 | 새 지원서·지원서 설정·문항 설정 | [project-forms.js](public/project-forms.js)의 `openProjectForm`이 배경 클릭을 막고 각 폼에 입력과 제출 처리를 연결한다. |
 | 공통 스타일과 화면별 스타일 | [style.css](public/style.css), [styles](public/styles/) 폴더 |
 | 홈·인사말·왼쪽 내비게이션 | [home.js](public/home.js), [공통 아이콘](public/icons.js) |
-| 자동 저장·복구·충돌·수정 기록 | [editor-save.js](public/editor-save.js), [임시본 저장](public/draft-store.js) |
+| 공통 상태 | [workspace-state.js](public/workspace-state.js)에서 지원서 추가·갱신, 문항 선택, 편집 표시, 소재·스펙 목록과 버전을 관리한다. 열린 탭이 보는 지원서 객체를 유지한다. |
+| 자동 저장·충돌·종료 | [editor-save.js](public/editor-save.js)에서 저장 순서와 화면 명령을 관리한다. |
+| 임시본과 수정 기록 | [임시본 저장](public/draft-store.js), [복구 후보 비교와 복구](public/editor-recovery.js), [문항 기록과 미전송 재시도](public/editor-history.js) |
+| 지원서와 문항 검증 | [project-schema.js](public/project-schema.js)의 공통 규칙을 서버·동기화·핸드폰 쪽지·임시본·공유 파일에 적용한다. 공유 양식에는 저장 전 ID가 없다. |
+| 지원 일정 | [일정과 분량 계산·달력 파일](public/schedule.js), [달력 화면·마감 알림](public/calendar.js) |
+| 전체 ZIP 백업 | [생성](backup.js), [요청별 임시 파일](backup-api.js), [검사·비교·선택 복구](backup-inspect.js), [백업 화면](public/backup-view.js) |
 | 오른쪽 탭 구성·제목·아이콘·화면 연결 | [editor-tools.js](public/editor-tools.js)의 `tools` |
 | 소재 창고와 문항에 연결하는 소재 | [materials.js](public/materials.js) |
 | 자격·스펙 보관함과 만료 계산 | [specs.js](public/specs.js), [spec-expiry.js](public/spec-expiry.js) |
@@ -42,7 +47,7 @@
 | 창별 임시본 | [저장 키와 복구 후보](public/draft-store.js)를 분리했다. 이전 형식도 인식한다. |
 | 소재·스펙 | [동일 파일에서 목록과 버전](list-store.js#L29)을 함께 생성한다. |
 | 데이터 복구 | [손상된 원본](project-store.js#L200)의 보관과 대조에 실패하면 쓰기를 중단한다. |
-| 수정 기록 | [저장 시점의 본문](public/editor-save.js#L507)을 고정하고 이후 편집을 별도로 추적한다. [미확인 자동 기록](public/editor-save.js#L418)은 재시도한다. |
+| 수정 기록 | [저장 시점의 본문](public/editor-history.js#L210)을 고정하고 이후 편집을 별도로 추적한다. [미확인 자동 기록](public/editor-history.js#L48)은 재시도한다. |
 | ChatGPT | [대화·초안·요청](public/ai.js#L190)을 지원서별로 분리하고 선택 문구가 현재 문항과 일치하는지 확인한다. |
 | 설치·종료 | [프로세스 확인](stop.ps1)에 설치 경로와 사용자, 세션, 시작 시각, 부모 관계를 사용한다. |
 

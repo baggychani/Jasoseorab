@@ -1,0 +1,96 @@
+/* 새 지원서와 설정, 양식 재사용에서 한 일정의 날짜와 시각을 한 번에 지운다. */
+.dl-label { display: flex; justify-content: space-between; align-items: center; }
+.dl-label .link-btn { font-size: 12px; font-weight: 400; }
+
+.calendar { max-width: 1240px; container-type: inline-size; }
+.calendar .page-head { align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.calendar .page-head h1 { font-weight: 600; }
+.calendar h2 { display: flex; align-items: center; gap: 8px; font-weight: 550; font-size: 17px; }
+.calendar .count { color: var(--text-2); padding: 2px 8px; font-size: 12px; }
+.cal-actions, .cal-tools, .cal-browse, .cal-agenda-head, .cal-when, .cal-record {
+  display: flex; align-items: center; gap: 8px;
+}
+.cal-actions { flex-wrap: wrap; }
+.cal-actions .ni { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.cal-summary, .cal-summary .link-btn { color: var(--text-2); font-size: 13px; }
+.cal-summary .link-btn { color: var(--accent); }
+.cal-summary .link-btn:hover { text-decoration-color: currentColor; }
+
+#cal-board { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 31%, 360px); gap: 18px; }
+.cal-sheet, .cal-agenda, .cal-work ul {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.cal-sheet { min-width: 0; container-type: inline-size; overflow: hidden; }
+.cal-tools { flex-wrap: wrap; min-height: 56px; padding: 11px 14px; }
+.cal-browse .icon-btn { font: 24px/1 var(--sans); color: var(--text-2); }
+.cal-browse .icon-btn:disabled { opacity: .4; cursor: default; }
+.cal-modes { margin-left: auto; display: flex; background: var(--sunken); padding: 3px; border-radius: 9px; }
+.cal-modes button {
+  border: none; border-radius: 6px; padding: 3px 12px; color: var(--text-2); font-size: 13px; background: transparent;
+}
+.cal-modes button[aria-pressed="true"] { background: var(--paper); color: var(--accent); box-shadow: var(--shadow); font-weight: 600; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--border); gap: 1px; border-top: 1px solid var(--border); }
+.cal-weekday, .cal-blank { background: var(--surface-2); }
+.cal-weekday { text-align: center; color: var(--text-2); font-size: 12px; padding: 6px 0; }
+.cal-day {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 82px;
+  padding: 5px; border: none; background: var(--surface); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.cal-grid.is-week .cal-day { min-height: 150px; }
+.cal-day:focus-visible { outline-offset: -3px; }
+.cal-day:hover { background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface)); }
+.cal-day[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.cal-number { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; }
+.cal-day[aria-current="date"] .cal-number { background: var(--accent); color: var(--accent-text); }
+.cal-tag { font-size: 12px; padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
+.cal-tag[data-kind="deadline"] { color: var(--accent); background: var(--accent-soft); }
+.cal-tag[data-kind="resultDate"] { color: var(--sub); background: var(--sub-soft); }
+.cal-tag[data-kind="interviewDate"] { color: var(--sky); background: var(--sky-soft); }
+.cal-tag[data-kind="expires"] { color: var(--ochre); background: var(--ochre-soft); }
+.cal-day .cal-tag { width: 100%; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.cal-more { color: var(--text-2); font-size: 12px; padding-left: 4px; }
+
+.calendar ul { list-style: none; padding: 0; margin: 0; }
+.calendar li + li { border-top: 1px solid var(--border); }
+.calendar li a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.cal-agenda { display: flex; flex-direction: column; min-width: 0; }
+.cal-agenda-head { padding: 15px 18px; border-bottom: 1px solid var(--border); justify-content: space-between; }
+.cal-agenda ul { flex: 1 1 0; height: 0; overflow: auto; padding: 0 18px; }
+.cal-agenda li { padding: 13px 0; }
+.cal-when { font-size: 13px; color: var(--text-2); }
+.cal-record { margin-top: 6px; justify-content: space-between; }
+.cal-empty { padding: 20px 16px; margin: auto 0; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.8; }
+.cal-note { margin: 10px 0 24px; font-size: 12.5px; color: var(--muted); }
+
+.cal-work > p { margin: 6px 0 12px; }
+.cal-work li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 12px; padding: 14px 18px; }
+.cal-work a { display: flex; flex-direction: column; gap: 3px; }
+.cal-left .small { color: var(--text-2); margin-top: 3px; }
+
+.cal-alert {
+  position: fixed; right: 22px; bottom: 22px; z-index: 30; border-radius: var(--radius); box-shadow: var(--shadow-lg);
+  max-width: calc(100vw - 44px); padding: 16px 44px 14px 18px; background: var(--surface);
+  border: 1px solid var(--border); border-left: 4px solid var(--accent);
+}
+.cal-alert .small { color: var(--text-2); margin: 3px 0 6px; }
+.cal-alert .link-btn { color: var(--accent); }
+.cal-alert .icon-btn { position: absolute; top: 10px; right: 10px; }
+/* 작성 도중 알림 링크로 이동해 입력한 내용을 잃지 않도록 한다. */
+#main:is([data-view="new"], [data-view="transfer"]) ~ .cal-alert { display: none; }
+
+@container (max-width: 820px) {
+  #cal-board { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .cal-agenda ul { flex: auto; height: auto; max-height: 330px; }
+}
+@container (max-width: 570px) {
+  .cal-tools { padding: 10px; }
+  .cal-browse { gap: 4px; }
+  .cal-browse h2 { font-size: 15px; }
+  .cal-day { padding: 3px 2px; min-height: 76px; align-items: center; }
+  .cal-day .cal-tag { text-align: center; font-size: 11px; padding: 1px 0; }
+  .cal-day .cal-tag span { display: none; }
+  .cal-more { padding: 0; }
+  .cal-work li { grid-template-columns: minmax(0, 1fr) auto; }
+  .cal-work .btn { grid-column: 2; grid-row: 1; }
+  .cal-left { grid-column: 1 / -1; }
+}

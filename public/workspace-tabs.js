@@ -132,7 +132,7 @@ const WorkspaceTabs = (() => {
     observer?.disconnect();
     Object.assign(S.prefs, S.tabs.before);
     S.tabs.before = null;
-    S.tabs = null;
+    WorkspaceState.setTabs(null);
     drawBar();
   }
 
@@ -155,7 +155,7 @@ const WorkspaceTabs = (() => {
       return;
     }
     // 탭이 하나였다면 새로 연 문항이 그 자리를 잇는다.
-    if (parked?.items.length > 1) S.tabs = parked;
+    if (parked?.items.length > 1) WorkspaceState.setTabs(parked);
     parked = null;
     const state = S.tabs;
     if (!state) return;
@@ -205,7 +205,7 @@ const WorkspaceTabs = (() => {
       }
       const active = { ...current, root: $('.proj'), ed: $('#ed') };
       tabEditors.add(active.ed);
-      S.tabs = { active, items: [active], pair: [], share: 50 };
+      WorkspaceState.setTabs({ active, items: [active], pair: [], share: 50 });
     }
     change(state => place(state, target, mode, keep), mode !== 'background');
   }
@@ -261,8 +261,8 @@ const WorkspaceTabs = (() => {
       S.fileView = null;
       applyLayout();
     }
-    S.current = { pid, qid };
-    S.route = { view: 'project', pid, qid };
+    WorkspaceState.selectQuestion(pid, qid);
+    WorkspaceState.navigate({ view: 'project', pid, qid });
     history.replaceState(null, '', `#/p/${pid}/${qid}`);
     S.prefs.lastQ[pid] = qid;
     savePrefs();

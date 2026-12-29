@@ -333,31 +333,18 @@ const renderTrash = (() => {
     for (const r of items) {
       const { kind } = r;
       if (kind === 'spec' && r.spec) {
-        if (S.specDirty || S.specVersion !== r.previousVersion) refresh = true;
-        else {
-          if (!S.specs.some(x => x.id === r.spec.id)) S.specs.unshift(r.spec);
-          S.specVersion = r.version;
-        }
+        if (!WorkspaceState.restoreItem('specs', r.spec, r)) refresh = true;
         specFileReload.add(r.spec.id);
         singleMsg = `‘${r.spec.name || '항목'}’을(를) 복구했습니다`;
       } else if (kind === 'project' && r.project) {
-        if (!findProject(r.project.id)) S.projects.push(normalizeProject(r.project));
+        WorkspaceState.addProject(r.project);
         ProjectFiles.changed(r.project.id);
         singleMsg = `‘${r.project.name}’을(를) 복구했습니다`;
       } else if (kind === 'material' && r.material) {
-        if (S.matDirty || S.matVersion !== r.previousVersion) refresh = true;
-        else {
-          if (!S.materials.some(m => m.id === r.material.id)) S.materials.unshift(r.material);
-          S.matVersion = r.version;
-        }
+        if (!WorkspaceState.restoreItem('materials', r.material, r)) refresh = true;
         singleMsg = '소재를 복구했습니다';
       } else if (kind === 'file' && r.material) {
-        const index = S.materials.findIndex(m => m.id === r.material.id);
-        if (S.matDirty || S.matVersion !== r.previousVersion || index < 0) refresh = true;
-        else {
-          S.materials[index] = r.material;
-          S.matVersion = r.version;
-        }
+        if (!WorkspaceState.restoreItem('materials', r.material, r, true)) refresh = true;
         singleMsg = `‘${r.name}’을(를) ‘${materialName(r.material)}’ 글 끝에 다시 넣었습니다`;
       } else if (kind === 'file') {
         if (!String(r.pid).startsWith('spec_')) ProjectFiles.changed(r.pid);

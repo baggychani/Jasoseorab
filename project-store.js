@@ -5,24 +5,12 @@ const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { isSubmitted, moveComments } = require('./public/writing');
-const JasoDeadline = require('./public/deadline');
-const { readJSON, writeJSONAtomic, newId, safeId, ID_RE, httpError, stamp, createDailyBackup } = require('./data-files');
+const { validArchiveTime, validId, validProject, validProjectFile, validQuestions, dateLabels, invalidDate } = require('./public/project-schema');
+const { readJSON, writeJSONAtomic, newId, safeId, httpError, stamp, createDailyBackup } = require('./data-files');
 
 const AUTO_SNAPSHOT_GAP_MS = 3 * 60 * 1000;
-const validArchiveTime = value => value === null ||
-  (Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime()));
-
-// 파일명과 본문의 ID가 달라 다른 지원서를 열거나, 잘못된 문항 하나로 홈 전체가 멈추지 않게 한다.
-function validProject(project, id) {
-  if (typeof id !== 'string' || project?.id !== id || !Array.isArray(project.questions)) return false;
-  const ids = new Set();
-  for (const q of project.questions) {
-    if (typeof q?.id !== 'string' || !ID_RE.test(q.id) || ids.has(q.id)) return false;
-    if (q.content != null && typeof q.content !== 'string') return false;
-    ids.add(q.id);
-  }
-  return true;
-}
+const versionId = (type, project) => type + '-' + crypto.createHash('sha256')
+  .update(JSON.stringify(project)).digest('hex').slice(0, 32);
 
 // 경로와 마지막 기록 캐시의 수명을 일치시킨다. 동기화 폴더를 바꿀 때마다 새 저장소를 만든다.
 // 쓰기 순서와 연동 잠금은 호출하는 서버의 serial()에서 다룬다.
@@ -62,7 +50,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     for (const row of await readHistory(pid, qid)) {
       const prev = byContent.get(row.content);
       // ID가 누락되거나 다른 본문과 겹치는 옛 기록에도 고유하고 재현 가능한 주소를 준다.
-      const id = prev?.id || (typeof row.id === 'string' && ID_RE.test(row.id) && !ids.has(row.id)
+      const id = prev?.id || (validId(row.id) && !ids.has(row.id)
         ? row.id : 'legacy-' + crypto.createHash('sha256').update(JSON.stringify(row.content)).digest('hex').slice(0, 32));
       if (row.id) ids.add(row.id);
       ids.add(id);
@@ -222,14 +210,11 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
     return path.join(dirs.projects, `${safeId(id)}.json`);
   }
 
-  // 지원서 파일만 (동기화 프로그램이 만든 'abc (1).json' 같은 충돌 사본은 빼고)
-  const PROJECT_FILE_RE = /^[A-Za-z0-9_-]{1,64}\.json$/;
-
   // 같은 읽기에서 목록과 경고를 만든다. 동기화 드라이브에 한꺼번에 요청을 몰지 않고
   // 읽기 완료 순서와 무관하게 수정 시각이 같은 지원서의 기존 순서를 유지한다.
   async function scanProjects(ids) {
     const files = (await fsp.readdir(dirs.projects)).filter(f =>
-      PROJECT_FILE_RE.test(f) && (!ids || ids.has(f.slice(0, -5))));
+      validProjectFile(f) && (!ids || ids.has(f.slice(0, -5))));
     const projects = [], broken = [];
     async function read(f) {
       try {
@@ -270,13 +255,11 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   // 문항 기록과 별도로 메모·설정·문항 순서까지 포함한 지원서 전체를 보관한다.
   // 충돌 응답을 받은 뒤 덮어쓰기를 선택하거나 재시도해도 같은 버전은 한 번만 남긴다.
   const versionDir = (pid) => path.join(dirs.history, safeId(pid), 'versions');
-  const versionId = (type, project) => type + '-' + crypto.createHash('sha256')
-    .update(JSON.stringify(project)).digest('hex').slice(0, 32);
 
   async function versionIds(pid) {
     try {
       const files = await fsp.readdir(versionDir(pid));
-      return files.filter((f) => PROJECT_FILE_RE.test(f)).map((f) => f.slice(0, -5));
+      return files.filter(validProjectFile).map((f) => f.slice(0, -5));
     } catch (e) {
       if (e.code === 'ENOENT') return [];
       throw e;
@@ -328,7 +311,6 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   async function saveProject(p, opts = {}) {
     safeId(p.id);
     if (!validProject(p, p.id)) throw httpError(400, '지원서 문항 형식이 올바르지 않습니다.');
-    if (opts.pastes !== undefined) await savePasteRecords(p.id, opts.pastes);
     const file = projectFile(p.id);
     let prev = null, broken = null;
     const bytes = await fsp.readFile(file).catch(err => {
@@ -365,10 +347,15 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
       throw httpError(400, '지원서 보관 시각이 올바르지 않습니다.');
     }
 
-    // 이전 버전에서 저장한 마감은 본문 편집이나 보관본 복원을 막지 않는다.
-    if (!opts.restore && p.deadline !== undefined && p.deadline !== prev?.deadline && !JasoDeadline.isValid(p.deadline)) {
-      throw httpError(400, '마감은 네 자리 연도의 올바른 날짜와 시각으로 입력해 주세요.');
+    // 과거 일정은 본문 편집이나 보관본 복원을 막지 않는다. 구버전이 생략한 칸은 유지하고 ''로만 비운다.
+    for (const [field, label] of Object.entries(dateLabels)) {
+      if (p[field] === undefined) {
+        if (prev?.[field] !== undefined && (!opts.restore || field !== 'deadline')) p[field] = prev[field];
+      } else if (!opts.restore && p[field] !== prev?.[field] && invalidDate(field, p[field])) {
+        throw httpError(400, `${label}은 네 자리 연도의 올바른 날짜와 시각으로 입력해 주세요.`);
+      }
     }
+    if (opts.pastes !== undefined) await savePasteRecords(p.id, opts.pastes);
 
     if (opts.restore) {
       if (!prev) throw httpError(404, '없는 지원서입니다.');
@@ -456,7 +443,7 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   function createProject(body) {
     const p = { ...body, id: newId(), createdAt: Date.now() };
     delete p.updatedAt; // 삭제된 지원서에 대한 갱신과 구별
-    if (p.questions !== undefined && (!Array.isArray(p.questions) || p.questions.some(q => !q || typeof q !== 'object' || Array.isArray(q)))) {
+    if (p.questions !== undefined && !validQuestions(p.questions, { identified: false })) {
       throw httpError(400, '지원서 문항 형식이 올바르지 않습니다.');
     }
     p.questions = (p.questions || []).map(q => ({ ...q, id: newId() }));
@@ -526,4 +513,4 @@ function createProjectStore({ dirs, log, daily = createDailyBackup(dirs, log) })
   };
 }
 
-module.exports = { createProjectStore, validArchiveTime, validProject };
+module.exports = { createProjectStore, validArchiveTime, validProject, versionId };

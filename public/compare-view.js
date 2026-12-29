@@ -147,7 +147,7 @@ function openComparison(p, q, h) {
       updateQItem(p, q);
       refreshCheck();
       markDirty(p);
-      S.edited.add(`${p.id}/${q.id}`);
+      WorkspaceState.markEdited(p.id, q.id);
       delete modal.dataset.edited;
       await saveNow();
       if (modal.isConnected) { modal.ariaBusy = 'false'; closeModal(); }

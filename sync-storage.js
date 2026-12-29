@@ -6,6 +6,7 @@ const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { ignoreDataFile, newId, HELD } = require('./data-files');
+const { validProject, validProjectFile } = require('./public/project-schema');
 
 const FOLDER = 'Jasoseorab';
 const OLD_FOLDER = '자소서데이터'; // 1.4.2 이하가 만든 이름. 그대로 써도 되고 기기 연동 창에서 바꿀 수도 있다.
@@ -218,7 +219,7 @@ async function inspect(root, { allowMissing = false, destination = false } = {})
       if (!rel && !(s.isDirectory() ? DIRS : ROOT_FILES).includes(name)) {
         throw fail(`자소서랍에서 관리하지 않는 항목이 있어 중단했습니다. ${name}`);
       }
-      if (rel === 'projects' && (!s.isFile() || !/^[A-Za-z0-9_-]{1,64}\.json$/.test(name))) {
+      if (rel === 'projects' && (!s.isFile() || !validProjectFile(name))) {
         throw fail(`지원서 폴더에 확인할 수 없는 항목이 있습니다. ${name}`);
       }
       if (s.isDirectory()) {
@@ -232,7 +233,7 @@ async function inspect(root, { allowMissing = false, destination = false } = {})
         entry.digest = hash(bytes);
         const data = json(bytes, key);
         if (rel === 'projects') {
-          if (data?.id !== name.slice(0, -5) || !Array.isArray(data.questions) || data.questions.some(q => !q || typeof q.id !== 'string')) {
+          if (!validProject(data, name.slice(0, -5))) {
             throw fail(`지원서 형식을 확인할 수 없습니다. ${name}`);
           }
           summary.projects++;

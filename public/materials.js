@@ -455,14 +455,11 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
       if (S.matDirty || S.conflict) throw new Error('소재의 저장 상태를 확인해 주세요.');
       // 문항에는 ID만 남긴다. 보이는 연결은 현재 목록으로 걸러지며 복구하면 다시 나타난다.
       const index = S.materials.indexOf(m);
-      S.materials.splice(index, 1);
+      const undo = WorkspaceState.removeItem('materials', index);
       markMatDirty();
       await saveList('materials');
       if (S.matDirty || S.conflict) {
-        if (!S.materials.some(x => x.id === m.id)) {
-          S.materials.splice(index, 0, m);
-          markMatDirty();
-        }
+        if (undo()) markMatDirty();
         throw new Error('소재 삭제를 저장하지 못했습니다.');
       }
       if (S.route.mid === m.id) location.hash = '#/materials';

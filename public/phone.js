@@ -6,7 +6,8 @@ const PhoneNotes = (() => {
   const EVERY = 15000, AWAY = 5 * 60 * 1000;
   const SEEN = 'js-phone-seen', LATER = 'js-phone-later'; // 알린 글의 시각, 나중에 고르기로 한 글
   const NAMES = {
-    project: { name: '기관 · 회사명', role: '지원 직종', deadline: '마감', url: '지원 페이지 링크', memo: '지원서 메모', status: '지원서 상태', defaultLimit: '기본 분량' },
+    project: { name: '기관 · 회사명', role: '지원 직종', deadline: '마감', resultDate: '서류 발표일', interviewDate: '면접일',
+      url: '지원 페이지 링크', memo: '지원서 메모', status: '지원서 상태', defaultLimit: '기본 분량' },
     question: { title: '문항 제목', prompt: '질문 원문', memo: '문항 메모', limit: '분량', materialIds: '연결한 소재' },
     material: { title: '제목', period: '기간', role: '역할', notes: '메모', tags: '태그', ...Object.fromEntries(MAT_FIELDS) },
     spec: { kind: '종류', notes: '메모' },
@@ -35,11 +36,11 @@ const PhoneNotes = (() => {
     if (e.field === 'status') return P_STATUS[value] || String(value);
     if (e.field === 'limit' || e.field === 'defaultLimit') return limitText({ ...DEFAULT_LIMIT, ...value });
     if (e.field === 'materialIds') return value.map(id => S.materials.find(m => m.id === id)).filter(Boolean).map(materialName).join('\n');
-    if (e.field === 'deadline') return fmtDeadline(value);
+    if (['deadline', 'resultDate', 'interviewDate'].includes(e.field)) return fmtDeadline(value);
     if (e.field === 'kind') return specKindLabel(value);
     return Array.isArray(value) ? value.join(', ') : normText(value);
   }
-  const isText = e => !['status', 'limit', 'defaultLimit', 'materialIds', 'deadline', 'kind', 'tags'].includes(e.field);
+  const isText = e => !['status', 'limit', 'defaultLimit', 'materialIds', 'deadline', 'resultDate', 'interviewDate', 'kind', 'tags'].includes(e.field);
   const amount = (e, value) => !isText(e) || !value ? ''
     : e.field === 'content' && e.limit ? fmt(measure(value, { ...DEFAULT_LIMIT, ...e.limit })) + UNIT_LABEL[e.limit.unit || 'bytes'] : fmt(charLen(value)) + '자';
 
@@ -61,7 +62,7 @@ const PhoneNotes = (() => {
     both: 'PC와 핸드폰에서 따로 고쳐서 글이 둘이 됐어요. 고르지 않은 글도 지우지 않아요.',
     submitted: '제출한 지원서라서 핸드폰에서 고친 글을 넣지 않았어요. 고르지 않은 글도 지우지 않아요.',
     photo: '핸드폰에서 고친 글에 사진이나 파일이 빠져 있어서 넣기 전에 여쭤봐요. 고르지 않은 글도 지우지 않아요.',
-    invalid: '핸드폰에서 적은 마감 날짜를 확인할 수 없어 넣지 않았어요.',
+    invalid: '핸드폰에서 적은 날짜와 시간을 확인할 수 없어 넣지 않았어요.',
     gone: 'PC에서 지운 글을 핸드폰에서 고쳤어요. 필요하면 복사해 두세요.',
   };
   function openPair(e, { asks = false, back } = {}) {

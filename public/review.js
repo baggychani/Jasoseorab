@@ -81,7 +81,7 @@ async function readProject() {
       if (S.dirty.has(p.id) || S.conflict || S.recoveryDrafts.has(p.id)) throw new Error('미저장 내용과 충돌을 먼저 확인해 주세요.');
       const restored = await api('POST', route + '/' + id + '/restore', { updatedAt: p.updatedAt });
       if (S.dirty.has(p.id)) throw new Error('복원 중 편집이 감지됐습니다. 저장 상태를 확인해 주세요.');
-      Object.assign(p, normalizeProject(restored));
+      WorkspaceState.applyProject(p, restored);
       if (active()) {
         closeModal();
         S.history = null;
@@ -109,6 +109,10 @@ function backupDialog() {
     <p>전체 백업에는 지원서, 첨삭 메모, 제출본과 수정 기록, 소재·스펙, 첨부파일, 휴지통, 날짜별 사본이 포함됩니다.</p>
     <p class="f-hint">ZIP은 암호화되지 않습니다. 로그인 정보와 브라우저 임시본·AI 대화는 제외합니다.</p>
     <p class="f-hint">JSON은 현재 지원서·소재·스펙만 담습니다.</p>
+    <div class="backup-entry">
+      <div>저장해 둔 전체 백업이 있나요?<p class="f-hint">현재 자료와 비교한 뒤 필요한 지원서를 사본으로 복구할 수 있어요.</p></div>
+      <button class="btn" data-act="inspect-backup">백업 검사·복구</button>
+    </div>
     <div class="read-error" role="status"></div>
     <div class="modal-foot"><button class="btn" data-act="download-backup" data-format="json">현재 내용 JSON</button>
     <button class="btn primary" data-act="download-backup" data-format="zip">전체 백업 ZIP</button></div>`);
@@ -117,7 +121,7 @@ function backupDialog() {
 async function downloadBackup(el) {
   const box = el.closest('.modal'), message = $('.read-error', box);
   const zip = el.dataset.format === 'zip';
-  const buttons = $$('.modal-foot button', box);
+  const buttons = $$('.modal-foot button, .backup-entry button', box);
   buttons.forEach(b => b.disabled = true);
   message.textContent = '저장 상태를 확인하고 있습니다…';
   try {
@@ -135,6 +139,7 @@ async function downloadBackup(el) {
 }
 
 Object.assign(ACTIONS, {
+  'inspect-backup'() { closeModal(); location.hash = '#/backup'; },
   'read-project': readProject, 'export-all': backupDialog, 'download-backup': downloadBackup,
 });
 document.addEventListener('keydown', e => {

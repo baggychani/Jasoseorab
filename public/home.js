@@ -20,6 +20,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
   // 두 메뉴는 순서와 현재 화면을 공유하고, 접었을 때만 축약 이름을 쓴다.
   const navItems = [
     { view: 'home', label: '홈' },
+    { view: 'calendar', label: '마감 달력', short: '달력' },
     { view: 'specs', label: '자격·스펙', short: '스펙', count: true },
     { view: 'materials', label: '소재 창고', short: '소재', count: true },
     { view: 'search', label: '답변 검색', short: '검색' },
@@ -33,7 +34,13 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     <rect x="2.5" y="4" width="19" height="5" rx="1.5" fill="#ffedb4"/>
     <rect x="9" y="12" width="6" height="2.6" rx=".7" fill="#fffefa"/>
   </svg>`;
-  const navIcon = view => view === 'archive' ? archiveIcon : `<img class="nav-icon" src="/nav-${view}-24.png"
+  const calendarIcon = `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" stroke="#243e83" stroke-width="1.35" stroke-linejoin="round">
+    <rect x="3" y="4.8" width="18" height="16" rx="2.6" fill="#fffefa"/>
+    <path d="M3 10V7.3a2.5 2.5 0 0 1 2.5-2.5h13A2.5 2.5 0 0 1 21 7.3V10Z" fill="#ffca73"/>
+    <path d="M8 3v3.6M16 3v3.6" stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M7 13.5h2m2 0h2m2 0h2M7 17h2m2 0h2" stroke="#4871cf" stroke-width="2.1"/>
+  </svg>`;
+  const navIcon = view => view === 'calendar' ? calendarIcon : view === 'archive' ? archiveIcon : `<img class="nav-icon" src="/nav-${view}-24.png"
     srcset="${[[36, 1.5], [48, 2], [72, 3]].map(([px, x]) => `/nav-${view}-${px}.png ${x}x`).join(', ')}" alt="" draggable="false">`;
 
   function navLinks(compact) {
@@ -85,7 +92,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       <div class="nav-foot">
         ${syncCardHTML()}
         <div class="foot-acts">
-          <button class="foot-btn" data-act="export-all" title="전체 백업 또는 현재 내용 내보내기">${NAV_I.download}<span>백업</span></button>
+          <button class="foot-btn" data-act="export-all" title="백업 만들기·검사·복구">${NAV_I.download}<span>백업</span></button>
           <button class="foot-btn" data-act="show-info" title="데이터가 저장되는 폴더">${NAV_I.folder}<span>데이터</span></button>
           <button class="foot-btn" data-act="theme-toggle" title="${S.prefs.theme === 'dark' ? '밝은 화면으로' : '어두운 화면으로'}">${S.prefs.theme === 'dark' ? NAV_I.sun : NAV_I.moon}<span>${S.prefs.theme === 'dark' ? '라이트' : '다크'}</span></button>
         </div>
@@ -174,7 +181,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       button.disabled = false;
       return toast('복구하지 못했습니다: ' + e.message, 'error');
     }
-    if (!findProject(project.id)) S.projects.push(normalizeProject(project));
+    WorkspaceState.addProject(project);
     ProjectFiles.changed(project.id);
     const done = `‘${project.name}’을(를) 복구했습니다`;
     // 기다리는 사이 다른 화면으로 갔다면 그 화면을 그대로 둔다.

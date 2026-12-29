@@ -456,12 +456,11 @@ Object.assign(ACTIONS, {
     if (!el.isConnected || curSpec() !== x) return;
     if (S.specDirty || S.conflict) throw new Error('저장 상태를 확인해 주세요.');
     const index = S.specs.indexOf(x);
-    S.specs.splice(index, 1);
+    const undo = WorkspaceState.removeItem('specs', index);
     markListDirty('specs');
     await saveList('specs');
     if (S.specDirty || S.conflict) {
-      S.specs.splice(index, 0, x);
-      markListDirty('specs');
+      if (undo()) markListDirty('specs');
       throw new Error('저장 상태를 확인해 주세요.');
     }
     if (!el.isConnected || S.route.sid !== x.id) return renderNav();

@@ -18,7 +18,7 @@ function page() {
   const nodes = {};
   const $ = key => nodes[key] ??= { addEventListener(name, fn) { this[name] = fn; } };
   const ctx = vm.createContext({
-    S, $, $$: () => [], ACTIONS: {},
+    S, WorkspaceState: require('../public/workspace-state').create(S), $, $$: () => [], ACTIONS: {},
     document: { addEventListener() {}, createElement: () => ({ get firstElementChild() { return this.innerHTML; } }) },
     curProject: () => S.projects[0], curQuestion: () => S.projects[0].questions[0],
     NoteEditor: { withoutEmbeds: text => text || '', embedNames: () => [] }, LibraryDrafts: { get() {} },

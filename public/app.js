@@ -192,6 +192,8 @@ const S = {
   },
 };
 
+const WorkspaceState = JasoWorkspaceState.create(S, normalizeProject);
+
 function applyTheme() {
   document.documentElement.dataset.theme = S.prefs.theme === 'dark' ? 'dark' : 'light';
 }
@@ -333,7 +335,7 @@ window.addEventListener('resize', scheduleLayout);
 document.body.classList.add('no-anim');
 applyLayout();
 requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('no-anim')));
-const findProject = (id) => S.projects.find((p) => p.id === id);
+const { findProject } = WorkspaceState;
 const curProject = () => (S.current ? findProject(S.current.pid) : null);
 const curQuestion = () => {
   const p = curProject();
@@ -385,22 +387,20 @@ async function route({ placeSheet = false } = {}) {
   HomeUndo.clear();
   const prevView = $('#main').dataset.view;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
-  if (parts[0] === 'p' && parts[1]) S.route = { view: 'project', pid: parts[1], qid: parts[2] };
-  else if (parts[0] === 'new') S.route = { view: 'new' };
+  let next;
+  if (parts[0] === 'p' && parts[1]) next = { view: 'project', pid: parts[1], qid: parts[2] };
+  else if (['new', 'search', 'archive', 'trash', 'calendar', 'backup'].includes(parts[0])) next = { view: parts[0] };
   else if (['export', 'import', 'reuse'].includes(parts[0])) {
-    S.route = { view: 'transfer', mode: parts[0], pid: parts[0] === 'import' ? null : parts[1] };
+    next = { view: 'transfer', mode: parts[0], pid: parts[0] === 'import' ? null : parts[1] };
   }
-  else if (parts[0] === 'materials') S.route = { view: 'materials', mid: parts[1] };
-  else if (parts[0] === 'specs') S.route = { view: 'specs', sid: parts[1] };
-  else if (parts[0] === 'search') S.route = { view: 'search' };
-  else if (parts[0] === 'archive') S.route = { view: 'archive' };
-  else if (parts[0] === 'trash') S.route = { view: 'trash' };
-  else S.route = { view: 'home' };
+  else if (parts[0] === 'materials') next = { view: 'materials', mid: parts[1] };
+  else if (parts[0] === 'specs') next = { view: 'specs', sid: parts[1] };
+  else next = { view: 'home' };
+  WorkspaceState.navigate(next);
   LibraryDrafts.leaveBlank();
   document.body.classList.remove('focus');
   // 자격·스펙 안에서 항목만 바꿀 때는 목록·검색칸은 두고 오른쪽만 바꿈 (깜빡임 없이)
   if (prevView === 'specs' && S.route.view === 'specs' && $('#spec-detail')) { softSpecs(); renderNav(); showPicked(); return; }
-  const next = S.route;
   const show = () => {
     if (S.route !== next) return AppMotion.skipTransition(); // 첫 프레임 전에 다른 주소로 이동
     render();
@@ -429,7 +429,7 @@ function showPicked() {
 function render() {
   const v = S.route.view;
   if (v !== 'project' && (S.tabs || S.current?.qid)) WorkspaceTabs.pause();
-  if (v !== 'project') S.current = null;
+  if (v !== 'project') WorkspaceState.selectQuestion(null);
   if (typeof WorkspaceTabs !== 'undefined') WorkspaceTabs.drawBar();
   $('#main').dataset.view = v; // 화면별 스크롤바 자리 (style.css 맨 아래)
   applyLayout();
@@ -441,6 +441,8 @@ function render() {
   else if (v === 'search') renderSearch();
   else if (v === 'archive') renderArchive();
   else if (v === 'trash') renderTrash();
+  else if (v === 'calendar') renderCalendar();
+  else if (v === 'backup') renderBackup();
   else renderHome();
   renderNav();
   setSaveState(S.saveState);
@@ -449,11 +451,13 @@ function render() {
 // 다른 지원서의 설정을 고쳐도 쓰던 편집기와 입력 중인 양식은 그대로 둔다.
 function refreshProjectViews(p) {
   const view = S.route.view;
+  if (typeof Calendar !== 'undefined') Calendar.check();
   if (view === 'project' && (S.current?.pid === p.id || S.tabs?.items.some(t => t.pid === p.id))) return render();
   renderNav();
   WorkspaceTabs.drawBar();
   if (view === 'home') renderHome();
   if (view === 'archive') renderArchive();
+  if (view === 'calendar') renderCalendar();
   if (view === 'search') renderSearch();
   if (view === 'transfer' && S.route.pid === p.id) renderTransfer();
   setSaveState(S.saveState);
@@ -474,7 +478,7 @@ function renderProject() {
   if (!p) {
     if (S.tabs) WorkspaceTabs.pause();
     $('#main').innerHTML = `<div class="page"><p>지원서를 찾을 수 없습니다. <a href="#/">홈으로</a></p></div>`;
-    S.current = null;
+    WorkspaceState.selectQuestion(null);
     return;
   }
   let q = p.questions.find((x) => x.id === S.route.qid)
@@ -486,7 +490,7 @@ function renderProject() {
   }
   if (typeof WorkspaceTabs !== 'undefined') WorkspaceTabs.reconcile(p);
   if (q) { S.prefs.lastQ[p.id] = q.id; savePrefs(); }
-  S.current = { pid: p.id, qid: q ? q.id : null };
+  WorkspaceState.selectQuestion(p.id, q?.id);
   ProjectFiles.enter(p);
 
   $('#main').innerHTML = projectHtml(p, q);
@@ -883,7 +887,7 @@ const ACTIONS = {
     if (!el.isConnected || curProject() !== opener || findProject(p.id) !== p) return;
     if (S.dirty.has(p.id) || S.conflict || S.recoveryDrafts.has(p.id)) throw new Error('미저장 내용이 있어 삭제를 취소했습니다.');
     const { key } = await api('DELETE', '/projects/' + p.id);
-    S.projects = S.projects.filter(x => x.id !== p.id);
+    WorkspaceState.removeProject(p.id);
     EditorSave.clearDraft(p.id);
     // 그사이 다른 화면으로 갔다면 찍어 둔 화면을 쓰지 않는다.
     const here = S.current?.pid === p.id;
@@ -898,7 +902,7 @@ const ACTIONS = {
     await AppMotion.tearSheet(tear, async torn => {
       if (el.isConnected) closeModal({ saved: true });
       if (S.current?.pid !== p.id) return renderNav();
-      S.current = null;
+      WorkspaceState.selectQuestion(null);
       S.fileView = null;
       // 삭제한 주소를 덮어쓰고 메인이 그려진 뒤에만 새 화면을 캡처한다.
       history.replaceState(null, '', '#/');
@@ -954,7 +958,7 @@ document.addEventListener('input', (e) => {
       editSelection = null;
       JasoWriting.setAnswer(q, el.value);
       if (q.comments.length) refreshComments(q);
-      S.edited.add(`${p.id}/${q.id}`);
+      WorkspaceState.markEdited(p.id, q.id);
       const used = updateCounter(q);
       updateQItem(p, q, used);
       refreshCheck();
@@ -1096,20 +1100,15 @@ async function init() {
       $('#main').innerHTML = '<div class="page"><h1>자료 폴더가 바뀌었습니다</h1><p>새로고침하면 변경된 폴더에서 다시 엽니다.</p></div>';
       return;
     }
-    S.specs = specs.list;
-    S.specVersion = specs.version;
+    WorkspaceState.initialize({ projects, info, mats, specs });
     SpecFiles.setCounts(specs.files, specs.fileVersions);
-    S.projects = projects.map(normalizeProject);
     await EditorSave.loadRecoveryDrafts();
-    S.materials = mats.list;
-    S.matVersion = mats.version;
     await EditorSave.recoverListDrafts();
     LibraryDrafts.adoptOldFolder(info.sync?.previousDir);
     aiPurgeChats(info.purgedProjects || []);
     LibraryDrafts.load();
     S.sync = info.sync;
     S.trashDays = info.trashDays ?? 30;
-    S.broken = info.broken || [];
   } catch (e) {
     if (e.status === 423) return; // 기기 연동 안내가 떠 있음
     $('#main').innerHTML = `<div class="page"><h1>서버에 연결할 수 없습니다</h1><p>터미널에서 <code>node server.js</code>(또는 start.bat)를 실행한 뒤 새로고침하세요.</p><p class="muted small">${esc(e.message)}</p></div>`;
@@ -1121,6 +1120,7 @@ async function init() {
   restoreUpdateForm();
   WhatsNew.showAfterUpdate();
   PhoneNotes.start();
+  if (typeof Calendar !== 'undefined') Calendar.start();
 }
 
 // 지연 로드한 각 화면이 명령과 렌더 함수를 등록한 뒤 한 번만 시작한다.

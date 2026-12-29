@@ -11,7 +11,7 @@ function editor(view) {
     setItem(k, v) { this[k] = v; }, getItem(k) { return Object.hasOwn(this, k) ? this[k] : null; }, removeItem(k) { delete this[k]; },
   });
   const ctx = {
-    S, localStorage, project, ACTIONS: {}, window: { addEventListener() {} },
+    S, WorkspaceState: require('../public/workspace-state').create(S), localStorage, project, ACTIONS: {}, window: { addEventListener() {} },
     EditorSave: { async insertListItem(type, item) { S[type].push(item); } },
     findProject: () => project, markDirty() { project.dirty = true; },
     $: () => null, render() {}, renderNav() {}, toast() {}, materialSaved() {}, setTimeout: () => 0, clearTimeout() {},

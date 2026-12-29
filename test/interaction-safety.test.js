@@ -26,7 +26,12 @@ function page(writing = {}, localStorage) {
     FormData: class { get() { return null; } },
   });
   const run = code => vm.runInContext(code, ctx);
+  run(script('deadline'));
+  run(script('project-schema'));
+  run(script('workspace-state'));
   run(script('app'));
+  run(script('editor-history'));
+  run(script('editor-recovery'));
   const S = run('S'), actions = run('ACTIONS');
   const emit = (k, e) => events[k].forEach(fn => fn(e));
   return { ctx, run, nodes, root, S, actions, emit };

@@ -414,7 +414,8 @@ mark { background: var(--warn-soft); color: inherit; padding: 0 1px; border-radi
   #nav { border-right: 0; border-bottom: 1px solid var(--border); max-height: 18vh; }
   .brand-row { margin-bottom: 0; }
   .nav-links { flex-direction: row; flex-wrap: wrap; }
-  .nav-links a { min-height: 30px; }
+  .nav-links a { min-height: 30px; padding: 5px 8px; gap: 8px; font-size: 14px; }
+  .nav-links .count { display: none; }
   .nav-projects { flex: none; }
   :root { --page-inset: 32px; }
   .page { padding: var(--page-inset) 16px 48px; }
@@ -422,4 +423,14 @@ mark { background: var(--warn-soft); color: inherit; padding: 0 1px; border-radi
   #nav { min-width: 0; }
   .nav-rail { overflow-x: auto; justify-content: flex-start; }
   .nav-rail .rail-tab { flex: none; }
+  #nav { max-height: 125px; padding: 8px; }
+}
+@media (max-width: 550px) {
+  .nav-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 0; }
+  .nav-links a { padding: 4px 5px; gap: 6px; justify-content: center; white-space: nowrap; font-size: 13px; }
+  .nav-links a > span:first-of-type { flex: none; }
+  .nav-links .nav-icon { width: 20px; height: 20px; margin: 0; }
+}
+@media (max-width: 374px) {
+  .nav-links .nav-icon { display: none; }
 }

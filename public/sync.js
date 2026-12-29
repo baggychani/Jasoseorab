@@ -17,6 +17,13 @@ const DRIVE_LOGO = '<img class="drive-logo" src="/google-drive.png" alt="">';
 const SY_DISCONNECT = `<gc-delete-button data-off variant="last-thread" label="연결 끊기"
   title="길게 눌러 연결 끊기" duration="4000"></gc-delete-button>`;
 
+// localCopy는 지원서 파일만 확인한다. 지원서가 없어도 소재와 스펙 등이 남아 있을 수 있다.
+function localCopyMessage(info) {
+  return info.localCopy === false
+    ? '이 컴퓨터에서 지원서 사본을 찾지 못했어요. 연결을 끊으면 이 컴퓨터에 남아 있는 소재와 스펙은 그대로 볼 수 있어요.'
+    : '연결을 끊으면 이 컴퓨터의 마지막 사본으로 열립니다.';
+}
+
 // 서버가 준 연동 상태 (/api/info, /api/sync)
 S.sync = null;
 
@@ -191,7 +198,7 @@ async function openSyncModal() {
       ${s.twin ? `<p class="sy-warn"><b>연동 폴더가 하나 더 있어요</b> · <code class="sy-path">${esc(s.twin)}</code><br>옛 버전에서 다시 연결하면 따로 생길 수 있어요. 그 폴더에만 있는 글이 있는지 확인해 주세요.</p>` : ''}
       ${s.renameTo && !s.twin && !missing ? `<div class="sy-fix"><p>폴더 이름을 <b>${esc(s.renameTo)}</b>으로 바꿀 수 있어요. 글과 첨부파일은 그대로예요. <b>다른 컴퓨터를 모두 최신 버전으로 업데이트하고 자소서랍을 닫은 뒤</b> 눌러 주세요. 다른 컴퓨터는 바뀐 이름을 저절로 찾아가요.</p>
         <button class="btn" data-rename>폴더 이름 바꾸기</button></div>` : ''}
-      ${missing ? '<p class="sy-warn">연결을 끊으면 이 컴퓨터의 마지막 사본으로 열립니다.</p>' : ''}
+      ${missing ? `<p class="sy-warn">${localCopyMessage(s)}</p>` : ''}
       <p class="sy-err" hidden></p>
       <div class="sy-foot">
         ${missing ? '' : `<button class="btn" data-open>${SY_I.folder}폴더 열기</button>`}
@@ -282,8 +289,7 @@ function renderWall(info) {
   // 길게 누르는 버튼이 있는 화면은 다시 그리지 않는다. 주기적인 상태 확인이 누르고 있는 버튼을 없앤다.
   const view = [info.state, info.reason, info.dir, info.localCopy].join('|');
   if ($('[data-off]', syWall)?.dataset.view === view) return;
-  const leave = info.localCopy === false
-    ? '연결을 끊으면 폴더는 그대로 두고 빈 상태로 열립니다.' : '연결을 끊으면 이 컴퓨터의 마지막 사본으로 열립니다.';
+  const leave = localCopyMessage(info);
   let icon = prov === 'Google Drive' ? DRIVE_LOGO : SY_I.cloud, body;
   if (info.state === 'conflict') {
     icon = SY_I.warn;

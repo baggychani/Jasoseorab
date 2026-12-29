@@ -97,6 +97,23 @@ test('지원서 폴더가 없으면 Drive에 아무것도 만들지 않고 이 �
   }
 });
 
+test('지원서 없이 소재와 스펙만 남은 경우에도 연결을 끊으면 해당 자료가 유지된다', async t => {
+  const local = {
+    'materials.json': JSON.stringify([{ id: 'm', title: '교육 봉사' }]),
+    'specs.json': JSON.stringify([{ id: 's', name: '어학 시험' }]),
+  };
+  const s = setup(t, { dirs: [], local });
+  const info = await s.open();
+  assert.equal(info.localCopy, false);
+  await s.sync.disconnect(true, true);
+  assert.equal(s.current(), s.localDir);
+  for (const [name, raw] of Object.entries(local)) {
+    assert.equal(fs.readFileSync(path.join(s.localDir, name), 'utf8'), raw);
+  }
+  assert.deepEqual(s.tree(), []);
+  assert.equal(await s.open(), 'ok');
+});
+
 // 드라이브가 다른 컴퓨터의 예전 사용 표시를 뒤늦게 되돌려 놓는 상황
 async function replay(t) {
   const s = setup(t, { dirs: ['projects', 'history', 'files', 'backups', 'trash'] });

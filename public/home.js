@@ -199,12 +199,33 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     toast(done);
   }
 
+  function emptyHome(reminders) {
+    const prompt = S.projects.length ? `
+      <section class="hero-empty">
+        ${archiveIcon}
+        <h2 class="es-h">모든 지원서를 보관했어요</h2>
+        <a class="btn" href="#/archive">보관함에서 보기 · ${S.projects.length}개</a>
+      </section>` : `
+      <section class="hero-empty">
+        ${emptyArt('home')}
+        <h2 class="es-h">첫 지원서를 만들어 보세요</h2>
+        <p>기관 이름과 문항을 붙여넣으면 문항이 자동으로 나뉘고,<br>분량 기준도 문항마다 맞출 수 있습니다.</p>
+        <button class="btn primary" data-act="new-project">+ 새 지원서</button>
+      </section>`;
+    if (!reminders) return prompt;
+    return `<div class="home-layout">
+      ${prompt}
+      <aside class="home-recent"><div class="recent-card">${reminders}</div></aside>
+    </div>`;
+  }
+
   function renderHome() {
     if (undo && findProject(undo.pid)) HomeUndo.clear(); // 다른 창에서 이미 복구했다.
     // 고정 순서 등 목록만 다시 그릴 때는 콩이의 현재 장면을 유지한다.
     const currentKongi = $('.home-kongi');
     const active = S.projects.filter(p => !p.archivedAt);
     const ps = sortProjects(active);
+    const reminders = typeof specExpiringHTML === 'function' ? specExpiringHTML() : '';
     const recent = active
       .flatMap((p) => p.questions.map((q, i) => ({ p, q, i })))
       .filter((x) => x.q.updatedAt && x.q.content) // updatedAt은 본문을 실제로 고쳤을 때만 바뀜 (열어 보기만 하면 그대로)
@@ -252,21 +273,10 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
               <span class="pl-main">${i + 1}. ${esc(q.title || '제목 없음')}</span>
               <span class="pl-sub"><span class="rl-name">${esc(p.name)}</span><span class="rl-time">${fmtTime(q.updatedAt)}</span></span>
             </a></li>`).join('')}</ul>` : '<p class="muted small">본문을 고치면 여기에 나옵니다.</p>'}
-          ${typeof specExpiringHTML === 'function' ? specExpiringHTML() : ''}
+          ${reminders}
           </div>
         </aside>
-      </div>` : S.projects.length ? `
-      <section class="hero-empty">
-        ${archiveIcon}
-        <h2 class="es-h">모든 지원서를 보관했어요</h2>
-        <a class="btn" href="#/archive">보관함에서 보기 · ${S.projects.length}개</a>
-      </section>` : `
-      <section class="hero-empty">
-        ${emptyArt('home')}
-        <h2 class="es-h">첫 지원서를 만들어 보세요</h2>
-        <p>기관 이름과 문항을 붙여넣으면 문항이 자동으로 나뉘고,<br>분량 기준도 문항마다 맞출 수 있습니다.</p>
-        <button class="btn primary" data-act="new-project">+ 새 지원서</button>
-      </section>`}
+      </div>` : emptyHome(reminders)}
     </div>`;
     if (currentKongi) $('.home-kongi').replaceWith(currentKongi);
     updateHomeGreeting();

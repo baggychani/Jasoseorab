@@ -3,8 +3,8 @@
 // 소재 창고와 문항의 소재 탭. 자격·스펙도 같은 메모 편집기를 쓴다.
 const { renderMaterials, renderMatTab, materialCount, materialSaved, materialName, MaterialFiles, MAT_FIELDS, mountListNote } = (() => {
   function materialCount() {
-    const q = curQuestion();
-    return q ? q.materialIds.filter(id => S.materials.some(m => m.id === id)).length : 0;
+    const ids = new Set(curQuestion()?.materialIds);
+    return ids.size ? S.materials.reduce((n, m) => n + Number(ids.has(m.id)), 0) : 0;
   }
 
   // 제목은 비워 둬도 된다. 그때는 글의 첫 줄로 부른다.
@@ -16,10 +16,19 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
   }
 
   // --- 소재 탭
-  function materialUsage(mid) {
-    const uses = [];
-    for (const p of S.projects) p.questions.forEach((q, i) => { if (q.materialIds.includes(mid)) uses.push({ p, q, i }); });
-    return uses;
+  // 목록을 그릴 때 문항은 한 번만 읽는다. 한 문항에 같은 ID가 여럿 있어도 사용처는 한 곳이다.
+  function materialUsage() {
+    const byId = new Map();
+    for (const p of S.projects) p.questions.forEach((q, i) => {
+      const ids = q.materialIds;
+      if (!ids.length) return;
+      const use = { p, q, i };
+      for (const id of new Set(ids)) {
+        if (!byId.has(id)) byId.set(id, []);
+        byId.get(id).push(use);
+      }
+    });
+    return byId;
   }
 
   function matMatches(m, query) {
@@ -46,11 +55,12 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
     const body = $('#side-mat-list');
     if (!body) return;
     const p = curProject(), q = curQuestion();
-    const linked = S.materials.filter((m) => q.materialIds.includes(m.id));
-    const others = S.materials.filter((m) => !q.materialIds.includes(m.id) && matMatches(m, S.sideMatQuery));
+    const usage = materialUsage(), ids = new Set(q.materialIds);
+    const linked = S.materials.filter((m) => ids.has(m.id));
+    const others = S.materials.filter((m) => !ids.has(m.id) && matMatches(m, S.sideMatQuery));
     const card = (m, on) => {
-      const uses = materialUsage(m.id).filter((u) => u.q.id !== q.id);
-      const sameProj = uses.filter((u) => u.p.id === p.id);
+      const uses = usage.get(m.id) || [];
+      const sameProj = uses.filter((u) => u.p.id === p.id && u.q.id !== q.id);
       const otherProj = uses.filter((u) => u.p.id !== p.id);
       return `<div class="smat ${on ? 'on' : ''}">
         <div class="smat-head">
@@ -118,10 +128,11 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
     $('#mat-detail').addEventListener('input', editMaterialField);
     // 태그 칸에서 바로 다른 버튼을 누를 수 있으니, 그 클릭이 끝난 뒤에 태그와 소재 목록을 바꾼다.
     $('#mat-detail').addEventListener('change', e => { if (e.target.dataset.mbind === 'tags') setTimeout(() => { renderMatTags(); renderMatCards(); }, 300); });
+    const usage = materialUsage();
     renderMatTags();
-    renderMatCards();
+    renderMatCards(usage);
     $('.mats-list').scrollTop = listTop;
-    renderMatDetail(mid);
+    renderMatDetail(mid, usage);
     if (mid && mid === createdId) {
       $('#mat-detail .mat-form')?.classList.add('new-record');
     }
@@ -137,22 +148,21 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
     row.innerHTML = ['', ...tags].map((t) => `<button class="chip ${S.matFilter.tag === t ? 'active' : ''}" data-act="mat-tag" data-tag="${esc(t)}">${t ? '#' + esc(t) : '전체'}</button>`).join('');
   }
 
-  function renderMatCards() {
+  function renderMatCards(usage = materialUsage()) {
     const el = $('#mat-cards');
     if (!el) return;
     const list = S.materials
       .filter((m) => (!S.matFilter.tag || (m.tags || []).includes(S.matFilter.tag)) && matMatches(m, S.matFilter.q))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    el.innerHTML = list.map((m) => matCardHtml(m)).join('') || `<p class="muted small pad">${S.materials.length ? '조건에 맞는 소재가 없습니다.' : '아직 소재가 없습니다.'}</p>`;
+    el.innerHTML = list.map(m => matCardHtml(m, usage.get(m.id)?.length || 0)).join('') || `<p class="muted small pad">${S.materials.length ? '조건에 맞는 소재가 없습니다.' : '아직 소재가 없습니다.'}</p>`;
   }
 
-  function matCardHtml(m) {
-    const n = materialUsage(m.id).length;
+  function matCardHtml(m, n) {
     const meta = [m.period, m.role].filter(Boolean).join(' · ');
     const notes = NoteEditor.withoutEmbeds(m.notes).trim();
     const snip = m.title?.trim() ? notes : notes.split('\n').slice(1).join('\n').trim(); // 제목으로 쓴 첫 줄은 뺀다
     const tags = (m.tags || []).map((t) => '#' + esc(t)).join(' ');
-    return `<a class="mcard ${S.route.mid === m.id ? 'active' : ''}" href="#/materials/${m.id}" data-mid="${m.id}">
+    return `<a class="mcard ${S.route.mid === m.id ? 'active' : ''}" href="#/materials/${m.id}" data-mid="${m.id}" data-uses="${n}">
       <span class="mc-title">${esc(materialName(m))}</span>
       ${meta ? `<span class="mc-meta">${esc(meta)}</span>` : ''}
       ${snip ? `<span class="mc-snip">${esc(snip.slice(0, 120))}</span>` : ''}
@@ -193,15 +203,20 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
     m.updatedAt = Date.now();
     if (m.draft) return LibraryDrafts.update(m, matHasContent(m));
     const card = $(`.mcard[data-mid="${m.id}"]`);
-    if (card) { const tmp = document.createElement('div'); tmp.innerHTML = matCardHtml(m); card.replaceWith(tmp.firstElementChild); }
+    if (card) {
+      // 소재 본문이나 태그를 고쳐도 연결한 문항 수는 바뀌지 않는다.
+      const tmp = document.createElement('div');
+      tmp.innerHTML = matCardHtml(m, Number(card.dataset.uses));
+      card.replaceWith(tmp.firstElementChild);
+    }
     markMatDirty();
   }
 
-  function renderMatDetail(mid) {
+  function renderMatDetail(mid, usage = materialUsage()) {
     const el = $('#mat-detail');
     const m = S.materials.find((x) => x.id === mid) || LibraryDrafts.get(mid);
     if (!m) {
-      el.innerHTML = matOverviewHtml();
+      el.innerHTML = matOverviewHtml(usage);
       return;
     }
     // 제목과 글만 둔다. 예전 칸은 내용이 있을 때만 이어서 보여 주고, 저장된 값은 옮기거나 합치지 않는다.
@@ -229,7 +244,7 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
       e.preventDefault();
       editors[0].focus();
     });
-    renderMatFoot(m);
+    renderMatFoot(m, usage);
   }
 
   // ---------- 글에 넣는 사진과 파일 (files/mat_<id>/) ----------
@@ -333,14 +348,14 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
   });
   document.addEventListener('error', e => { e.target.closest?.('.note-photo')?.classList.add('is-missing'); }, true);
 
-  function renderMatFoot(m) {
+  function renderMatFoot(m, usage) {
     const el = $('#mat-foot');
     if (!el) return;
     if (m.draft) {
       el.innerHTML = LibraryDrafts.notice(m);
       return;
     }
-    const uses = materialUsage(m.id);
+    const uses = usage.get(m.id) || [];
     el.innerHTML = `
       ${uses.length ? `<div class="mat-uses">
         <h4>사용한 곳</h4>
@@ -355,10 +370,11 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
   // 새 소재가 처음 저장되거나 저장에 실패했을 때. 쓰는 중이므로 입력칸은 다시 그리지 않는다.
   function materialSaved(m) {
     if (S.route.view !== 'materials') return;
+    const usage = materialUsage();
     renderMatTags();
-    renderMatCards();
-    if (S.route.mid === m.id) renderMatFoot(m);
-    else if (!S.route.mid) renderMatDetail();
+    renderMatCards(usage);
+    if (S.route.mid === m.id) renderMatFoot(m, usage);
+    else if (!S.route.mid) renderMatDetail(undefined, usage);
   }
 
   // 숫자 카드 (소재 창고 · 자격·스펙 한눈에 보기)
@@ -376,16 +392,15 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
       : `<div class="ov-stat k-${kind} ${hot ? 'hot' : ''}">${inner}</div>`;
   };
 
-  function matOverviewHtml() {
+  function matOverviewHtml(usage) {
     if (!S.materials.length) return `<div class="es">
       ${emptyArt('materials')}
       <h2 class="es-h">경험을 한 장씩 모아 두세요</h2>
       <p class="es-p">활동, 프로젝트, 아르바이트처럼 자소서에 쓸 만한 경험을 적어 두면<br>문항을 쓸 때 골라서 꺼내 쓸 수 있어요.</p>
       <button class="cta" data-act="new-material">${PLUS_I}첫 소재 만들기</button>
     </div>`;
-    const used = new Set(S.projects.flatMap((p) => p.questions.flatMap((q) => q.materialIds)));
     const byNew = (x, y) => (y.updatedAt || 0) - (x.updatedAt || 0);
-    const unused = S.materials.filter((x) => !used.has(x.id)).sort(byNew);
+    const unused = S.materials.filter((x) => !usage.has(x.id)).sort(byNew);
     const shown = unused.length ? unused : [...S.materials].sort(byNew);
     const tagCount = new Map();
     for (const x of S.materials) for (const t of x.tags || []) tagCount.set(t, (tagCount.get(t) || 0) + 1);
@@ -399,7 +414,7 @@ const { renderMaterials, renderMatTab, materialCount, materialSaved, materialNam
       ${tags.length ? `<section class="ov-sec"><h3 class="ov-h">태그 <span>${tagCount.size}</span></h3>
         <div class="ov-tags">${tags.map(([t, n]) => `<button class="chip" data-act="mat-tag" data-tag="${esc(t)}">#${esc(t)}<b>${n}</b></button>`).join('')}</div></section>` : ''}
       <section class="ov-sec"><h3 class="ov-h">${unused.length ? '아직 안 쓴 소재' : '최근 소재'} <span>${shown.length}</span></h3>
-        <div class="mat-unused">${shown.slice(0, 8).map(matCardHtml).join('')}</div></section>
+        <div class="mat-unused">${shown.slice(0, 8).map(m => matCardHtml(m, usage.get(m.id)?.length || 0)).join('')}</div></section>
     </div>`;
   }
 

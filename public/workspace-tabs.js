@@ -536,39 +536,95 @@ const WorkspaceTabs = (() => {
   function picker(onlyOpen) {
     const editing = !!curQuestion();
     const opened = S.tabs?.items || (editing ? [S.current] : parked.items.filter(openable));
-    const projects = [...new Set([curProject(), ...S.projects])].filter(Boolean);
-    const choices = onlyOpen ? opened : projects.flatMap(p => p.questions.map(q => ({ pid: p.id, qid: q.id })));
+    const projects = [...new Set([curProject(), ...S.projects])].filter(p => p?.questions.length);
     const details = new Map(projects.map(p => [p, suffix(p, projects)]));
-    const rows = choices.map(t => {
-      const p = findProject(t.pid), q = question(t);
-      const text = [describe(t, details.get(p)), year(p)].join(' ').toLowerCase();
-      return { t, p, q, text, num: p.questions.indexOf(q) + 1 };
-    });
-    const heading = onlyOpen ? '열린 탭' : '새 탭으로 열기';
-    openModal('<div class="modal-head"><h3>' + heading + '</h3><button type="button" class="icon-btn" data-act="modal-close" aria-label="닫기">×</button></div>' +
-      '<input class="doc-filter" type="search" aria-label="지원서 또는 문항 찾기" placeholder="지원서 또는 문항 찾기">' +
-      '<div class="doc-choices"></div>');
-    const filter = $('.doc-filter'), list = $('.doc-choices');
-    function fill() {
-      const words = filter.value.toLowerCase().trim().split(/\s+/);
-      const matches = rows.filter(row => matchesQuestion(words, row.text, row.num));
-      list.innerHTML = matches.map(({ t, p, q, num }) => {
-        const mark = editing && same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
-        return '<button type="button"><span>' + esc(p.name) + ' ' + details.get(p) + '</span><strong>' + num + '번 ' + esc(q.title || '제목 없음') + '</strong><small>' + mark + '</small></button>';
-      }).join('') || '<p class="muted">일치하는 문항이 없습니다.</p>';
-      list.scrollTop = 0;
-      for (const [i, btn] of $$('button', list).entries()) btn.onclick = e => {
-        closeModal();
-        if (editing) open(matches[i].t, e.shiftKey ? beside() : 'new');
-        else openElsewhere(matches[i].t, e.shiftKey ? 'beside' : 'new');
-      };
+    const name = p => [p.name, details.get(p)].filter(Boolean).join(' ');
+    openModal(`<div class="modal-head doc-picker-head">
+      <button type="button" class="icon-btn doc-back" aria-label="지원서 목록으로 돌아가기" title="지원서 목록으로 돌아가기 (Esc)" hidden>${toolIcon('prev')}</button>
+      <h3></h3><button type="button" class="icon-btn" data-act="modal-close" aria-label="닫기">×</button>
+    </div><input class="doc-filter" type="search"><div class="doc-choices"></div>`);
+    const dialog = $('#modal-root .modal'), back = $('.doc-back', dialog);
+    const filter = $('.doc-filter', dialog), list = $('.doc-choices', dialog);
+    let projectQuery = '', projectScroll = 0;
+
+    function projectRow(p) {
+      const state = p === curProject() ? '현재' : p.archivedAt ? '보관 중' : '';
+      // 목록에 ’26으로 표시한 연도는 2026으로도 찾는다. 작성 연도만 같은 지원서는 섞지 않는다.
+      const text = details.get(p).startsWith('’') ? name(p) + ' ' + year(p) : name(p);
+      const html = `<button type="button" class="doc-project"><span>${esc(name(p))}</span>
+        ${state ? `<small>${state}</small>` : ''}<span class="doc-count">${p.questions.length}문항</span>${toolIcon('next')}</button>`;
+      return { project: p, text: text.toLowerCase(), html };
     }
-    filter.oninput = fill;
-    filter.onkeydown = e => {
-      if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); $('button', list)?.click(); }
+
+    function questionRow(t) {
+      const p = findProject(t.pid), q = question(t), num = p.questions.indexOf(q) + 1;
+      const title = q.title || '제목 없음';
+      const mark = editing && same(t, S.current) ? '현재' : opened.some(x => same(t, x)) ? '열림' : '＋';
+      const label = onlyOpen ? `<span class="doc-parent">${esc(name(p))}</span>` : '';
+      const text = onlyOpen ? [name(p), num + '번', title, year(p)].join(' ') : num + '번 ' + title;
+      const html = `<button type="button" class="doc-question">${label}
+        <span class="doc-number">${num}번</span><span>${esc(title)}</span><small>${mark}</small></button>`;
+      return { t, num, text: text.toLowerCase(), html };
+    }
+
+    function choose(row, e) {
+      if (row.project) {
+        projectQuery = filter.value;
+        projectScroll = list.scrollTop;
+        return show(row.project);
+      }
+      closeModal();
+      if (editing) open(row.t, e.shiftKey ? beside() : 'new');
+      else openElsewhere(row.t, e.shiftKey ? 'beside' : 'new');
+    }
+
+    // 새 탭은 지원서부터 고른다. 이미 열린 탭은 바로 전환할 수 있게 한 목록에 둔다.
+    function show(project) {
+      const heading = $('h3', dialog);
+      let rows, matches;
+      if (onlyOpen) {
+        heading.textContent = '열린 탭';
+        filter.placeholder = '지원서 또는 문항 찾기';
+        rows = opened.map(questionRow);
+      } else if (project) {
+        heading.textContent = name(project);
+        filter.placeholder = '문항 번호 또는 제목 찾기';
+        rows = project.questions.map(q => questionRow({ pid: project.id, qid: q.id }));
+      } else {
+        heading.textContent = '새 탭으로 열기';
+        filter.placeholder = '지원서 이름 찾기';
+        rows = projects.map(projectRow);
+      }
+      back.hidden = !project;
+      heading.title = project ? heading.textContent : '';
+      filter.setAttribute('aria-label', filter.placeholder);
+      filter.value = project ? '' : projectQuery;
+      function fill() {
+        const words = filter.value.toLowerCase().trim().split(/\s+/);
+        matches = rows.filter(row => row.project ? words.every(w => row.text.includes(w))
+          : matchesQuestion(words, row.text, row.num));
+        list.innerHTML = matches.map(row => row.html).join('') ||
+          `<p class="muted">일치하는 ${project || onlyOpen ? '문항이' : '지원서가'} 없습니다.</p>`;
+        list.scrollTop = 0;
+        for (const [i, btn] of $$('button', list).entries()) btn.onclick = e => choose(matches[i], e);
+      }
+      filter.oninput = fill;
+      filter.onkeydown = e => {
+        if (e.isComposing || e.key !== 'Enter') return;
+        e.preventDefault();
+        if (!e.repeat && matches.length) choose(matches[0], e);
+      };
+      fill();
+      if (!project) list.scrollTop = projectScroll;
+      filter.focus();
+    }
+    back.onclick = () => show();
+    dialog.onkeydown = e => {
+      if (e.isComposing || e.key !== 'Escape' || back.hidden) return;
+      e.preventDefault();
+      if (!e.repeat) show();
     };
-    fill();
-    filter.focus();
+    show();
   }
 
   function setShare(value) {

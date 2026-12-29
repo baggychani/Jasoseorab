@@ -843,6 +843,50 @@ test('탭 검색에서 2번은 12번과 구분하고 지원서명과 연도는 �
   assert.equal(matchesQuestion(words, '세종학당재단 2번 지원 동기 2026', 2), false);
 });
 
+test('새 탭은 지원서를 고른 뒤에만 문항을 보여 주고 돌아가면 검색어와 목록 위치를 복원한다', () => {
+  const { ctx, S, run, emit, nodes } = page();
+  const heading = {}, back = {}, filter = { focus: noop, setAttribute: noop };
+  const list = { querySelectorAll: () => [] };
+  const controls = { h3: heading, '.doc-back': back, '.doc-filter': filter, '.doc-choices': list };
+  const dialog = nodes['#modal-root .modal'] = { querySelector: key => controls[key] };
+  ctx.toolIcon = () => '';
+  ctx.openModal = noop;
+  const questions = [{ id: 'q', title: '지원 동기' }, { id: 'r', title: '활동 계획' }];
+  S.projects = [
+    { id: 'B', name: '교원 선발', deadline: '2026-12-01', questions: [{ id: 's', title: '교육 경험' }] },
+    { id: 'C', name: '교원 선발', deadline: '2025-12-01', archivedAt: 1, questions },
+    { id: 'D', name: '빈 지원서', questions: [] },
+    { id: 'A', name: '2027 인턴', createdAt: Date.UTC(2026, 11), questions },
+  ];
+  S.current = { pid: 'A', qid: 'q' };
+  run(script('workspace-tabs'));
+  emit('click', { target: { closest: key => key === '.first-doc-add' } });
+  assert.equal(heading.textContent, '새 탭으로 열기');
+  assert.equal(list.innerHTML.match(/doc-project/g).length, 3);
+  assert.match(list.innerHTML, /2027 인턴.*현재.*2문항.*교원 선발 ’26.*교원 선발 ’25.*보관 중/s);
+  assert.doesNotMatch(list.innerHTML, /지원 동기|교육 경험|빈 지원서/);
+  filter.value = '2026';
+  filter.oninput();
+  assert.doesNotMatch(list.innerHTML, /인턴|’25/);
+  list.scrollTop = 80;
+  const enter = { key: 'Enter', preventDefault: noop };
+  filter.onkeydown({ ...enter, isComposing: true });
+  assert.equal(heading.textContent, '새 탭으로 열기');
+  filter.onkeydown(enter);
+  filter.onkeydown({ ...enter, repeat: true });
+  assert.equal(heading.textContent, '교원 선발 ’26');
+  assert.equal(filter.value, '');
+  assert.match(list.innerHTML, /1번.*교육 경험/);
+  assert.doesNotMatch(list.innerHTML, /지원 동기|교원 선발/);
+  assert.deepEqual(S.current, { pid: 'A', qid: 'q' });
+  assert.equal(S.tabs, null);
+  dialog.onkeydown({ key: 'Escape', preventDefault: noop });
+  assert.equal(heading.textContent, '새 탭으로 열기');
+  assert.equal(filter.value, '2026');
+  assert.equal(list.scrollTop, 80);
+  assert.match(list.innerHTML, /교원 선발 ’26/);
+});
+
 test('Ctrl+W는 탭이 있을 때만 앱이 받고 길게 눌러도 창을 닫지 않는다', () => {
   const { S, run, emit } = page();
   run(script('workspace-tabs'));

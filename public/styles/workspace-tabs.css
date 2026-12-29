@@ -52,16 +52,29 @@
 .doc-tab.active .doc-name, .doc-tab.active .doc-name b { font-weight: 650; }
 .doc-bar .doc-add, .doc-bar .doc-more { width: 28px; height: 28px; margin-left: 3px; }
 .doc-bar .doc-more { font-size: 19px; padding-bottom: 5px; }
-.doc-choices { max-height: min(52vh, 470px); margin-top: 10px; overflow: auto; scrollbar-gutter: stable; }
-.doc-choices button {
-  display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; text-align: left; gap: 3px 8px;
-  padding: 8px 10px; background: transparent; color: var(--text); border: 0; border-radius: 7px;
+.doc-picker-head { gap: 8px; }
+.doc-picker-head h3 {
+  flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.doc-choices button + button { border-top: 1px solid var(--border); border-radius: 0; }
+.doc-picker-head .icon-btn { flex: none; margin-top: 1px; }
+.doc-picker-head .doc-back { margin-left: -5px; color: var(--accent); }
+.doc-choices { max-height: min(52vh, 470px); margin-top: 10px; overflow: auto; }
+.doc-choices button {
+  display: grid; width: 100%; align-items: center; min-height: 48px; text-align: left; gap: 3px 9px;
+  padding: 10px 8px; background: transparent; color: var(--text); border: 0; outline-offset: -2px;
+}
+.doc-choices button + button { border-top: 1px solid var(--border); }
 .doc-choices button:is(:hover, :focus-visible) { background: var(--accent-soft); }
-.doc-choices span { color: var(--muted); font-size: 12px; }
-.doc-choices strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.doc-choices small { font-weight: 600; grid-column: 2; grid-row: 1 / 3; align-self: center; color: var(--accent); }
+.doc-choices span { overflow-wrap: anywhere; }
+.doc-choices small { color: var(--accent); white-space: nowrap; font-size: 12px; }
+.doc-project { grid-template-columns: minmax(0, 1fr) auto auto 16px; }
+.doc-count { grid-column: 3; font-size: 12.5px; white-space: nowrap; color: var(--muted); }
+.doc-project .tool-icon { width: 16px; color: var(--accent); }
+.doc-question { grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; }
+.doc-parent { grid-column: 1 / 3; color: var(--muted); font-size: 12px; }
+.doc-number { align-self: start; min-width: 2em; color: var(--text-2); white-space: nowrap; }
+.doc-parent ~ small { grid-column: 3; grid-row: 1 / 3; }
 .doc-choices p { padding: 10px; }
 
 /* 각 탭은 일반 지원서 화면을 사용한다. 오른쪽 도구만 두 칸 밖에 둔다. */

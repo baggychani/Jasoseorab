@@ -41,7 +41,15 @@ async function aiLogin() {
   if (r.opened) { toast(`${r.opened}에서 ChatGPT 로그인 창을 열었어요`); return; }
   const w = window.open(r.url, '_blank');
   if (w) { try { w.opener = null; } catch { /* noop */ } return; }
-  try { sessionStorage.setItem('js-ai-inplace', '1'); } catch { /* noop */ }
+  // 새 창이 막혀 이 창을 떠날 때만 편집 중인 문항의 내부 주소를 기억한다.
+  try {
+    sessionStorage.removeItem('js-ai-return-hash');
+    sessionStorage.setItem('js-ai-inplace', '1');
+    const match = /^#\/p\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+    if (match && match[1] === S.current?.pid && match[2] === S.current?.qid) {
+      sessionStorage.setItem('js-ai-return-hash', match[0]);
+    }
+  } catch { /* 저장할 수 없으면 기존 로그인 안내를 따른다. */ }
   location.assign(r.url);
 }
 try { new BroadcastChannel('js-ai').onmessage = () => { aiLoggingIn = false; loadAI(); }; } catch { /* noop */ }

@@ -58,6 +58,30 @@ test('새 창은 이전 접힘 설정과 무관하게 왼쪽 메뉴만 펼치고
   assert.equal(next.tab, 'hist');
 });
 
+test('쓰던 두 문항이 있어도 새 창은 홈에서 열고 탭을 누를 때까지 편집을 기다린다', () => {
+  for (const hash of ['', '#/', '#/p/A/q', '#/p/B/r', '#/archive']) {
+    const { S, run, ctx } = page();
+    S.projects = [{ id: 'A', questions: [{ id: 'q' }] }, { id: 'B', questions: [{ id: 'r' }] }];
+    const active = { pid: 'A', qid: 'q', pos: { start: 3, end: 5 } };
+    const other = { pid: 'B', qid: 'r' };
+    const layout = { active, items: [active, other], pair: [other, active], share: 60, inEditor: true };
+    ctx.location.hash = hash;
+    ctx.history = { replaceState: (_, __, address) => { ctx.location.hash = address; } };
+    ctx.WorkspaceSession = { load: () => layout };
+    const tabs = run(script('workspace-tabs') + '\nWorkspaceTabs');
+    tabs.resume();
+    assert.equal(ctx.location.hash, hash);
+    assert.equal(tabs.writing(), active);
+    assert.ok(!S.tabs);
+    S.route = { view: 'project', pid: 'A', qid: 'q' };
+    tabs.reconcile(S.projects[0]);
+    assert.equal(S.tabs.active, active);
+    assert.deepEqual(S.tabs.pair, [other, active]);
+    assert.equal(S.tabs.share, 60);
+    assert.equal(S.tabs.active.pos.start, 3);
+  }
+});
+
 test('시작 중 자료 폴더가 바뀌면 복구를 멈추고 같은 폴더에서만 임시본을 읽는다', async () => {
   const { ctx, nodes, S } = page();
   ctx.watchUpdates = ctx.applyEditorPrefs = noop;

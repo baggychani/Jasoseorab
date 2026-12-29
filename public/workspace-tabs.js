@@ -16,8 +16,7 @@ const WorkspaceTabs = (() => {
     parked = state;
     const { pid, qid } = state.active;
     const address = `#/p/${encodeURIComponent(pid)}/${encodeURIComponent(qid)}`;
-    // 앱 바로가기는 빈 주소로 시작한다. 특정 지원서나 화면을 열라는 주소가 있으면 우선한다.
-    if (!location.hash && state.inEditor) history.replaceState(null, '', address);
+    // 새 창은 홈에 탭만 남긴다. 편집 화면을 새로고침한 경우에는 그 자리까지 복원한다.
     if (location.hash === address) reopening = state.active;
   }
 

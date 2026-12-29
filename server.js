@@ -537,9 +537,23 @@ const callbackPage = ({ ok, message }) => `<!doctype html><html lang="ko"><head>
 main{text-align:center;padding:24px}h1{font-size:20px;margin:0 0 8px}p{margin:0;color:GrayText;font-size:14px}</style></head>
 <body><main><h1>${message.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</h1><p id="p">${ok ? '이 창은 닫아도 돼요.' : '이 창을 닫고 앱에서 다시 시작해 주세요.'}</p><p><a href="/" id="back" hidden>앱으로 돌아가기</a></p></main>
 <script>
-let inplace=false;try{inplace=sessionStorage.getItem('js-ai-inplace')==='1';sessionStorage.removeItem('js-ai-inplace')}catch{}
+let inplace=false, target='/';
+try {
+  const sameWindow=sessionStorage.getItem('js-ai-inplace')==='1';
+  const hash=sessionStorage.getItem('js-ai-return-hash');
+  sessionStorage.removeItem('js-ai-inplace');
+  sessionStorage.removeItem('js-ai-return-hash');
+  inplace=sameWindow;
+  if(inplace && new RegExp('^#/p/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}$').test(hash)) target+=hash;
+} catch {}
 try{new BroadcastChannel('js-ai').postMessage('changed')}catch{}
-if(inplace){document.getElementById('back').hidden=false;document.getElementById('p').textContent=${ok ? "'앱으로 돌아가는 중…'" : "'앱으로 돌아가서 다시 시작해 주세요.'"};${ok ? "setTimeout(()=>location.replace('/'),700)" : ''}}
+if(inplace){
+  const back=document.getElementById('back');
+  back.href=target;
+  back.hidden=false;
+  document.getElementById('p').textContent=${ok ? "'앱으로 돌아가는 중…'" : "'앱으로 돌아가서 다시 시작해 주세요.'"};
+  ${ok ? "setTimeout(()=>location.replace(target),700)" : ''}
+}
 ${ok ? "else{document.getElementById('p').textContent='이 탭은 닫고 앱으로 돌아가세요.';setTimeout(()=>window.close(),900)}" : ''}
 </script></body></html>`;
 

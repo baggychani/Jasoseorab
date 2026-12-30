@@ -17,17 +17,18 @@
 .home-undo { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 0; font-size: 15px; color: var(--text-2); }
 .home-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 31cqi, 280px); gap: clamp(18px, 2.5cqi, 30px); align-items: start; }
 .home-layout > * { min-width: 0; }
-.home-projects-head h3 { font: inherit; }
-.home-projects-head h3::after {
-  content: ""; display: inline-block; height: 13px; margin-left: 13px; border-left: 1px solid var(--border-strong);
+.home-archive {
+  display: flex; align-items: center; width: fit-content; min-height: 32px;
+  font-size: 13px; color: var(--muted); text-decoration: underline var(--border-strong); text-underline-offset: 4px;
 }
+.pcards + .home-archive { margin-top: 10px; }
+.home-archive:is(:hover, :focus-visible) { color: var(--accent); text-decoration-color: currentColor; }
 .home-link {
   display: flex; align-items: center; gap: 7px; min-height: 32px; color: var(--accent);
   font-weight: 500; font-size: 14px; line-height: 20px; white-space: nowrap;
 }
 .home-link .ni { opacity: 1; }
 .home-link:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 4px; }
-.home-projects-head .home-link { margin-block: -4px; }
 .home-empty-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 28px; margin-top: 18px; }
 .home-recent { position: sticky; top: 20px; }
 .recent-card { background: var(--paper); box-shadow: var(--shadow); border-radius: var(--radius); padding: 6px 17px 12px; }

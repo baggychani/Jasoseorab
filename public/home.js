@@ -203,10 +203,9 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     toast(done);
   }
 
-  const archiveLink = `<a class="home-link" href="#/archive">${NAV_I.archive}보관함</a>`;
   const searchLink = `<a class="home-link" href="#/search">${NAV_I.search}전체 답변 검색</a>`;
 
-  function emptyHome(reminders) {
+  function emptyHome(reminders, archiveLink) {
     const intro = S.projects.length ? `
         <h2 class="es-h">모든 지원서를 보관했어요</h2>` : `
         ${emptyArt('home')}
@@ -230,6 +229,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     // 고정 순서 등 목록만 다시 그릴 때는 콩이의 현재 장면을 유지한다.
     const currentKongi = $('.home-kongi');
     const active = S.projects.filter(p => !p.archivedAt);
+    const archiveLink = active.length < S.projects.length ? '<a class="home-archive" href="#/archive">보관함</a>' : '';
     const ps = sortProjects(active);
     const reminders = typeof specExpiringHTML === 'function' ? specExpiringHTML() : '';
     const recent = active
@@ -268,8 +268,9 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       ${ps.length ? `
       <div class="home-layout">
         <section>
-          <div class="sec-title home-projects-head"><h3>지원서</h3>${archiveLink}</div>
+          <h3 class="sec-title">지원서</h3>
           <div class="pcards">${ps.map(projectCard).join('')}</div>
+          ${archiveLink}
         </section>
         <aside class="home-recent">
           <h3 class="sec-title">최근 작성</h3>
@@ -283,7 +284,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
           ${reminders}
           </div>
         </aside>
-      </div>` : emptyHome(reminders)}
+      </div>` : emptyHome(reminders, archiveLink)}
     </div>`;
     if (currentKongi) $('.home-kongi').replaceWith(currentKongi);
     updateHomeGreeting();

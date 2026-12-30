@@ -1,69 +1,64 @@
-import * as T from './vendor/three/three.module.min.js';
+import { kongiBrush as brush } from './kongi-character.js';
 import { createClock } from './deadline-clock.js';
 import { createKongi } from './deadline-kongi.js';
 
-// 앱의 다른 효과가 Three.js 색 관리를 꺼 두어도 재질의 sRGB 팔레트는 그대로 읽는다.
-export function createScene() {
-  const previous = T.ColorManagement.enabled;
-  try {
-    T.ColorManagement.enabled = true;
-    return stage();
-  } finally {
-    T.ColorManagement.enabled = previous;
+// 기울어진 머리카락 위에 여백을 두고, 바닥은 그림자 아래까지 포함한다.
+const size = 242, top = 125;
+
+export function renderStage(canvas) {
+  const ctx = canvas.getContext('2d');
+  const clock = createClock(brush);
+  const kongi = createKongi(brush);
+  const { gesture, oval, series } = brush;
+  canvas.width = canvas.height = 320;
+  const scale = canvas.width / size;
+
+  // 시계 테두리에 늘어진 짧은 낙서 고리. 종을 누를 때 양옆으로 벌어진다.
+  const loop = series([-8, -2], [-12, 10], [11, 11], [8, -2], [7, -8], [-4, -6], [-8, -2]);
+  function hold(side, p) {
+    ctx.save();
+    const spread = p.down * 16;
+    ctx.translate(side * (17 + spread) + Math.sin(p.clockYaw) * 8, -46 - .62 * spread);
+    ctx.rotate(side * (.26 + p.down * .28));
+    const width = (1 - p.hide) * (1 + .09 * p.down);
+    ctx.scale(width, width);
+    brush.fill(ctx, loop, '#2b2e3d');
+    gesture(ctx, loop, 2.6, '#191b29', 98, .82);
+    gesture(ctx, [[-6, 0], [-4, -3], [3, -3], [7, 0]], 1.65, '#98a1bc', 213, .9);
+    gesture(ctx, [[-6, 3], [0, -2], [2, 3], [4, -1]], 1.27, '#565e76', 39, 1);
+    ctx.restore();
   }
-}
 
-function stage() {
-  const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera(24, 1, .5, 32);
-  const clock = createClock(T), kongi = createKongi(T);
-  clock.root.name = 'clock';
-  kongi.root.name = 'kongi';
-  const key = new T.DirectionalLight(0xfff4da, 2.15);
-  const rim = new T.DirectionalLight(0xb6cfff, 4.3);
-  key.position.set(-4, 5, 5);
-  rim.position.set(2, 4, -3);
-  scene.add(new T.HemisphereLight(0xfffaff, 0xe7c9ab, 1.58), key, rim, clock.root, kongi.root);
-
-  function pose(p) {
-    // 카메라가 점프 높이를 따라 조금씩 물러나 발밑은 화면에 남긴다.
-    const target = .68 + p.zoom * 2;
-    camera.position.set(0, target + 1.66, 9.98 * (1 + p.zoom));
-    camera.lookAt(0, target, 0);
-    clock.root.position.set(p.clockX, .56 * Math.abs(p.clockTilt), 0);
-    clock.root.rotation.set(-.05, p.clockYaw, p.clockTilt);
-    clock.ring(p.ring, p.chime);
-    kongi.root.position.set(p.bodyX, p.bodyY, p.bodyZ);
-    kongi.root.rotation.set(p.pitch, p.yaw, p.roll, 'ZXY');
-    const width = 1 / Math.sqrt(p.stretch);
-    kongi.root.scale.set(1.07 * width, .97 * p.stretch, width);
-    kongi.pose(p);
+  function marks(side, p, dark) {
+    if (p.chime < .04) return;
+    ctx.save();
+    ctx.translate(side * 55, -43);
+    ctx.scale(p.chime * side, p.chime);
+    ctx.rotate(.06 * p.ring);
+    const color = dark ? '#ffda7a' : '#ad5d19';
+    for (const k of [-1, 0, 1]) {
+      gesture(ctx, [[4, k * 6], [k ? 14 : 21, k * 13]], 3.8, color, k + 75, .8);
+    }
+    ctx.restore();
   }
-  return { scene, camera, pose, setTime: clock.setTime };
-}
 
-export function renderStage(canvas, context) {
-  const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-  const { scene, camera, pose, setTime } = createScene();
-  renderer.setSize(336, 336, false);
-  return {
-    draw(p, at) {
-      const [hours, minutes] = at ? at.split(':').map(Number) : [null, 0];
-      setTime(hours, minutes);
-      pose(p);
-      renderer.render(scene, camera);
-    },
-    dispose() {
-      const resources = new Set();
-      scene.traverse(o => {
-        if (o.isMesh) {
-          resources.add(o.geometry);
-          resources.add(o.material);
-        }
-      });
-      for (const resource of resources) resource.dispose();
-      renderer.dispose();
-      if (!context.isContextLost()) renderer.forceContextLoss();
-    },
+  return function draw(p, at, dark) {
+    const [hour, minute] = at.split(':').map(Number);
+    ctx.setTransform(scale, 0, 0, scale, canvas.width / 2, top * scale);
+    ctx.clearRect(-size / 2, -top, size, size);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (let i = 0; i < 8; i++) {
+      oval(ctx, p.clockX, 103, 58 - i * 5, 8.5 - i * .82, 0, '#393045', .065);
+    }
+    kongi(ctx, p, dark);
+    ctx.save();
+    ctx.translate(p.clockX, 49 - Math.abs(p.clockTilt) * 23);
+    ctx.rotate(p.clockTilt);
+    clock(ctx, { yaw: p.clockYaw, ring: p.ring, hour, minute, dark });
+    for (const side of [-1, 1]) {
+      if (p.hide < .97) hold(side, p);
+      marks(side, p, dark);
+    }
+    ctx.restore();
   };
 }

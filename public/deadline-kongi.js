@@ -1,113 +1,126 @@
-// 마감 알림의 콩이. 몸에 감긴 흑연 선과 고리, 꼬리까지 모두 같은 공간에서 회전한다.
-export function createKongi(T) {
-  const root = new T.Group();
-  const ink = new T.MeshStandardMaterial({ color: 0x2b2e45, roughness: .65 });
-  const ivory = new T.MeshBasicMaterial({ color: 0xfffdea });
-  const gold = new T.MeshBasicMaterial({ color: 0xffc244 });
-  const sphere = new T.SphereGeometry(1, 40, 28);
+// 납작하게 엉킨 낙서. 안쪽은 짧은 흑연선이 포개지고 바깥쪽은 미처 감기지 않은 고리가 삐져나온다.
+export function createKongi(brush) {
+  const { gesture, series, points, rng, cross, drawFace } = brush;
+  const random = rng(1573);
+  const { cos, sin, sqrt, PI } = Math;
+  const tau = 2 * PI;
+  const normalize = v => {
+    const length = Math.hypot(...v);
+    return v.map(n => n / length);
+  };
 
-  function oval(parent, material, x, y, z, w, h, d) {
-    const mesh = new T.Mesh(sphere, material);
-    mesh.position.set(x, y, z);
-    mesh.scale.set(w, h, d);
-    parent.add(mesh);
-    return mesh;
-  }
-
-  function thread(parent, material, r, points) {
-    const curve = new T.CatmullRomCurve3(points.map(p => new T.Vector3(...p)));
-    const mesh = new T.Mesh(new T.TubeGeometry(curve, 32, r, 7), material);
-    parent.add(mesh);
-    return mesh;
-  }
-
-  oval(root, new T.MeshStandardMaterial({ color: 0x282b40, roughness: .92 }), 0, 0, 0, 1, 1, 1);
-  root.add(graphite(T));
-
-  // 같은 위치에 뿌리를 고정하고 끝의 고리만 뒤늦게 휘게 한다.
-  const curl = thread(root, ink, .032, [[0, 0, 0], [.1, .18, .11], [.27, .2, .16], [.31, .1, .17],
-    [.21, .06, .18], [.04, .21, .13], [-.16, .29, .07], [-.33, .23, .1]]);
-  curl.position.set(.03, .95, -.04);
-  const tail = thread(root, ink, .036, [[0, 0, 0], [-.36, -.18, -.09], [-.75, -.04, .05],
-    [-.83, .22, .14], [-.67, .3, .2], [-.58, .16, .22], [-.75, .02, .22], [-1, .12, .19], [-1.11, .32, .17]]);
-  tail.position.set(-.61, -.59, -.02);
-  tail.scale.set(.79, .93, 1);
-
-  const face = new T.Group();
-  root.add(face);
-  const eyes = [], smiles = [];
-  for (const side of [-1, 1]) {
-    const pivot = new T.Group();
-    pivot.rotation.y = side * .315;
-    face.add(pivot);
-    eyes.push(oval(pivot, ivory, 0, .05, 1.036, .1, .21, .065));
-    const smile = thread(pivot, ivory, .036, [[-.108, .018, 1.043], [-.06, .078, 1.05],
-      [0, .096, 1.05], [.06, .078, 1.05], [.108, .018, 1.043]]);
-    smiles.push(smile);
-    for (let i = -1; i <= 1; i++) {
-      const mark = new T.Group();
-      mark.rotation.y = side * .575 + i * .081;
-      face.add(mark);
-      oval(mark, gold, 0, -.154, 1.03, .023, .076, .021).rotation.z = -.45;
-    }
-  }
-  const mouth = thread(face, ivory, .036, [[-.095, -.115, 1.045], [-.065, -.171, 1.043],
-    [0, -.19, 1.043], [.065, -.171, 1.043], [.095, -.115, 1.045]]);
-  const o = oval(face, ivory, 0, -.13, 1.044, .065, .084, .032);
-  const paws = [-1, 1].map(side => oval(root, ink, side * .59, -.58, .62, .177, .135, .158));
-
-  function pose({ glance, lookUp, blink, joy, surprise, sway, tuck }) {
-    face.rotation.set(-lookUp, glance, 0);
-    curl.rotation.z = sway;
-    tail.rotation.y = -.16 + .38 * sway;
-    tail.rotation.z = -.12 + .6 * sway;
-    for (let i = 0; i < 2; i++) {
-      const eye = eyes[i];
-      eye.visible = !joy;
-      smiles[i].visible = joy;
-      eye.scale.x = surprise ? .136 : .1;
-      eye.scale.y = (surprise ? .233 : .21) * (1 - .88 * blink);
-      paws[i].position.y = -.58 + .16 * tuck;
-      paws[i].rotation.z = (i ? 1 : -1) * (.37 - .8 * tuck);
-    }
-    o.visible = surprise;
-    mouth.visible = !surprise;
-  }
-  return { root, pose };
-}
-
-// 서로 다른 축에 살짝 어긋나게 감은 연필선. 가느다란 선 수십 개를 한 번에 그린다.
-function graphite(T) {
-  let seed = 731;
-  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const positions = [], normals = [], colors = [], indices = [];
-  const palette = [0x4c566e, 0x393e56, 0x232738, 0x151b30, 0x343952, 0x5a6379].map(c => new T.Color(c));
-  const turn = Math.PI * 2;
-  for (let j = 0; j < 62; j++) {
-    const orientation = new T.Euler(rand() * turn, rand() * turn, rand() * turn);
-    const phase = rand() * turn;
-    const offset = j < 36 ? rand() - .5 : 0;
-    const center = j % 9 === 0 ? 1.021 : 1.005;
-    const points = Array.from({ length: 42 }, (_, i) => {
-      const t = turn * i / 42;
-      const z = offset + .087 * Math.cos(3 * t + phase) + .026 * Math.sin(7 * t);
-      return new T.Vector3(Math.cos(t), Math.sin(t), z)
-        .normalize().multiplyScalar(center + rand() * .012).applyEuler(orientation);
+  // 서로 다른 평면에 놓인 선을 만든다. 앞뒤가 바뀌는 지점에서 끊어 뒷면을 가린다.
+  const strands = Array.from({ length: 67 }, (_, i) => {
+    const n = normalize([random() - .5, random() - .5, random() - .5]);
+    const u = normalize(cross(n, [0, 1, 0]));
+    const v = cross(n, u);
+    const h = i < 13 ? 0 : random() * 1.72 - .86;
+    const phase = random() * tau;
+    const radius = sqrt(1 - h * h) * (i < 13 ? 1.04 : .98);
+    const positions = points(56, t => {
+      const a = t * tau + phase;
+      const size = radius * (1 + .042 * sin(3 * a + phase) + .027 * cos(7 * a) + .03 * random());
+      return n.map((d, j) => h * d + size * (u[j] * cos(a) + v[j] * sin(a)));
     });
-    const curve = new T.CatmullRomCurve3(points, true);
-    const tube = new T.TubeGeometry(curve, 62, .012 + rand() * .013, 5, true);
-    const start = positions.length / 3;
-    const c = palette[j % palette.length];
-    positions.push(...tube.attributes.position.array);
-    normals.push(...tube.attributes.normal.array);
-    for (let i = 0; i < tube.attributes.position.count; i++) colors.push(c.r, c.g, c.b);
-    for (const k of tube.index.array) indices.push(start + k);
-    tube.dispose();
+    return { positions, width: i < 13 ? 1.35 + random() : .8 + random() * 2.7 };
+  });
+  const tones = ['#070b17', '#606c87', '#181c2c', '#919db6', '#343b4a', '#242935', '#131620'];
+
+  // 바닥이 눌리고 한쪽이 살짝 접힌 외곽과 그 위에 얹힌 낙서가 같은 굴곡을 따른다.
+  const px = (x, y) => x * (58 + 7 * y) + 4 * y * y - 2 * y;
+  const py = (x, y) => 48 * y + 3 * x - 6 * y * y + 4 * x * x * (1 + y) + 1.6 * sin(6 * x);
+  const shape = points(94, t => {
+    const r = .985 + .027 * sin(t * tau * 9) + .018 * sin(t * tau * 16);
+    const x = r * cos(t * tau), y = r * sin(t * tau);
+    return [px(x, y), py(x, y)];
+  });
+  const tuft = series([-8, -41], [-11, -65], [22, -78], [18, -60],
+    [12, -42], [-13, -84], [-30, -65]);
+  const loose = series([-30, 15], [-64, 47], [-90, 13], [-78, 1],
+    [-59, -14], [-56, 32], [-89, 41], [-99, 44], [-97, 30], [-89, 28]);
+  const hatch = series([-47, -20], [-39, -35], [-23, -43], [-13, -43]);
+
+  let yaw, pitch;
+  function project(look, nod) {
+    if (look === yaw && nod === pitch) return;
+    yaw = look;
+    pitch = nod;
+    const cy = cos(yaw), sy = sin(yaw), cx = cos(pitch), sx = sin(pitch);
+    for (const strand of strands) {
+      const line = new Path2D();
+      let open = false;
+      for (const [a, b, c] of strand.positions) {
+        const d = c * cy - a * sy;
+        const z = d * cx - b * sx;
+        if (z < -.06) {
+          open = false;
+          continue;
+        }
+        const x = a * cy + c * sy, y = b * cx + d * sx;
+        const u = px(x, y), v = py(x, y);
+        if (open) line.lineTo(u, v);
+        else line.moveTo(u, v);
+        open = true;
+      }
+      strand.line = line;
+    }
   }
-  const geometry = new T.BufferGeometry();
-  for (const [attribute, data] of [['position', positions], ['normal', normals], ['color', colors]]) {
-    geometry.setAttribute(attribute, new T.Float32BufferAttribute(data, 3));
+
+  function shade(ctx, dark) {
+    const base = ctx.createRadialGradient(-23, -31, 3, -12, -9, 70);
+    base.addColorStop(0, '#73819c');
+    base.addColorStop(.48, '#353c50');
+    base.addColorStop(1, '#161822');
+    brush.fill(ctx, shape, base);
+    ctx.save();
+    for (const [i, strand] of strands.entries()) {
+      ctx.strokeStyle = i < 13 ? (dark ? '#b6bfd9' : '#222432') : tones[i % tones.length];
+      ctx.lineWidth = strand.width;
+      ctx.globalAlpha = i < 13 ? .92 : .68;
+      ctx.stroke(strand.line);
+    }
+    ctx.restore();
+    const shadow = ctx.createLinearGradient(-16, -53, 16, 40);
+    shadow.addColorStop(0, '#c0d0f866');
+    shadow.addColorStop(.4, '#45577908');
+    shadow.addColorStop(1, '#080b19ad');
+    brush.fill(ctx, shape, shadow);
+    const face = ctx.createRadialGradient(34 * yaw, 5 + 25 * pitch, 2, 29 * yaw, 8 + 22 * pitch, 41);
+    face.addColorStop(0, '#1d2031ed');
+    face.addColorStop(.7, '#1b1e2b87');
+    face.addColorStop(1, '#14172800');
+    brush.fill(ctx, shape, face);
+    brush.tooth(ctx, shape, [-68, -60], [67, -60], [-68, 58], 1.13);
+    gesture(ctx, hatch, 1.75, '#d8e2f4', 71, 1, .8);
+    gesture(ctx, [[-44, -14], [-34, -28], [-23, -34]], 1.4, '#cedaf8', 43, 1.45, .7);
   }
-  geometry.setIndex(indices);
-  return new T.Mesh(geometry, new T.MeshStandardMaterial({ vertexColors: true, roughness: .68 }));
+
+  return function draw(ctx, p, dark) {
+    const ink = dark ? '#c3cce0' : '#222535';
+    ctx.save();
+    ctx.translate(p.bodyX, p.bodyY);
+    // 꼬리 선은 몸 아래에서 풀려 나와 끝으로 갈수록 크게 흔들린다.
+    ctx.save();
+    const side = p.clockX < 0 ? -1 : 1;
+    ctx.scale(side * .88, 1);
+    ctx.rotate(p.tail * .25);
+    gesture(ctx, loose, 3.1, ink, 9, .91);
+    gesture(ctx, loose.slice(11, 54), 1.2, '#68718c', 11, 1.34);
+    ctx.restore();
+    ctx.rotate(p.lean);
+    ctx.scale(1 / sqrt(p.scale), p.scale);
+    ctx.save();
+    ctx.translate(-8, -41);
+    ctx.rotate(p.bend);
+    ctx.translate(8, 41);
+    gesture(ctx, tuft, 3.35, ink, 23, .97);
+    gesture(ctx, tuft.slice(5, 36), 1.24, '#8994ae', 42, 1.24);
+    ctx.restore();
+    project(p.look, p.nod);
+    shade(ctx, dark);
+    // 눈과 볼, 입은 홈과 같은 펜으로 그리되 고개 방향과 놀란 표정은 시계 동작을 따른다.
+    ctx.scale(1, 1 / sqrt(p.scale));
+    drawFace(ctx, p.look, .7 * p.nod, p);
+    ctx.restore();
+  };
 }

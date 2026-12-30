@@ -317,5 +317,8 @@ export function createKongiArt() {
     ctx.restore();
   }
 
-  return { rng, seq, points, cross, cubic, series, grain, deep, gold, path, stroke, fill, oval, gesture, tooth, drawKongi };
+  return { rng, seq, points, cross, cubic, series, grain, deep, gold, path, stroke, fill, oval, gesture, tooth, drawFace, drawKongi };
 }
+
+// 홈과 알림에서 종이 질감과 공통 작화 도구를 한 번만 만든다.
+export const kongiBrush = createKongiArt();

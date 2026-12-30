@@ -1,5 +1,5 @@
-// 시계의 종과 콩이는 서로 다른 박자로 반응한다. 시간 단위는 초, 무대 단위는 시계 반지름.
-export const duration = { enter: 1.45, jump: 1.55, rest: 0 };
+// 콩이의 시선, 시계의 두께, 낙서 선의 깊이를 같은 포인터로 제어한다. 시간 단위는 초.
+export const duration = { enter: 1.32, hush: 1.91, rest: 0 };
 const clamp = t => Math.max(0, Math.min(1, t));
 function ease(t) {
   const u = clamp(t);
@@ -8,70 +8,56 @@ function ease(t) {
 
 export function poseAt(level, action, time, { x = 0, y = 0, near = 0 } = {}) {
   const day = level === 'day', hour = level === 'hour';
-  const jump = action === 'jump', enter = action === 'enter';
+  const enter = action === 'enter', hush = action === 'hush';
   const t = Math.max(0, time);
-  const p = clamp((t - .21) / .76);
-  const flight = jump ? 4 * p * (1 - p) : 0;
-  const duck = jump ? Math.sin(Math.PI * clamp(t / .21)) : 0;
-  const out = !enter ? 1 : ease((t - .08) / .58);
-  const hidden = 1 - out;
-  const settle = (start, rate) => {
-    const u = Math.max(0, t - start);
-    return Math.sin(u * rate) * Math.exp(-u * 8) * clamp((duration[action] - t) * 4);
-  };
-  const landing = jump ? settle(.97, 21) : enter ? settle(.52, 16) : 0;
-  const rattle = jump || (enter && !day);
-  const ring = rattle ? Math.sin(t * 48) * (1 - ease((t - .22) / .63)) * (jump || hour ? 1 : .48) : 0;
-  const blink = jump ? duck : enter ? Math.sin(Math.PI * clamp((t - .83) / .14)) : 0;
-  const spin = jump ? ease((p - .04) / .92) * Math.PI * 2 : 0;
-  const follow = 1 - Math.max(hidden, flight);
-  const tilt = (day ? .31 : hour ? -.09 : -.31) * follow;
-  // 24시간에는 옆으로 빼꼼, 6시간에는 반대편에서 종을 보고, 마지막 한 시간은 두 종 사이에서 눈을 크게 뜬다.
-  const offset = day ? -.57 : hour ? 0 : .72;
-  const height = day ? 1.38 : hour ? 1.68 : 1.45;
-  const bodyY = height + .16 * near - 1.46 * hidden + (2.63 - height) * flight - .28 * duck - .23 * landing;
-  const compression = .14 * duck + .19 * landing - .055 * flight;
+  const rise = (a, b) => ease((t - a) / (b - a));
+  const pulse = (a, b) => Math.sin(Math.PI * clamp((t - a) / (b - a)));
+  // 머리를 내밀다 멈칫한다. 종이 울리면 몸을 낮춰 두 종을 누르고 한쪽 눈부터 조심스럽게 뜬다.
+  const hide = enter ? 1 - rise(.07, .66) : 0;
+  const down = hush ? rise(.23, .54) - rise(1, 1.54) : 0;
+  const surprise = hush ? pulse(0, .39) : enter ? pulse(.29, .87) : 0;
+  const relief = hush ? pulse(1.22, 1.86) : 0;
+  const ring = hush ? 1 - rise(.14, .57) : enter && !day ? pulse(.05, .71) * (hour ? 1 : .47) : 0;
+  const tap = ring ? ring * Math.sin(t * 45) : 0;
+  const peek = hush ? pulse(.77, 1.22) : 0;
+  const blink = hush ? rise(.32, .47) - rise(1.05, 1.3) : enter ? pulse(.82, .96) : 0;
+  const side = day ? -1 : hour ? 0 : 1;
+  const lean = (day ? -.18 : hour ? .04 : .18) * (1 - down);
+  const scale = (day ? .9 : hour ? .985 : .95) + .02 * near + .025 * surprise - .25 * down;
   return {
-    bodyX: offset * follow + .13 * x,
-    bodyY,
-    // 기울어진 시계의 앞면을 뚫지 않게 뒤에서 올라온 다음 몸을 앞으로 내민다.
-    bodyZ: -1.27 - 1.25 * hidden + 1.03 * flight * flight - .22 * duck,
-    yaw: spin + .44 * x - offset * .15 + hidden * .67,
-    roll: tilt - .11 * x + .12 * landing + .23 * flight,
-    pitch: -.18 + .2 * y + (hour ? .11 : .012) * follow + .15 * duck,
-    stretch: 1 - compression,
-    glance: .17 * x - .09 * offset,
-    lookUp: -.12 * y,
-    joy: jump && t > .25 && t < 1.24,
-    surprise: (hour && !jump) || (enter && t > .2 && t < .74),
-    sway: .56 * landing + .14 * ring - .25 * x - .34 * flight,
-    tuck: flight + .7 * duck,
-    blink,
-    clockX: day ? .43 : -.53 * offset,
-    clockYaw: offset * .55 + .32 * x + .27 * hidden,
-    clockTilt: .074 * ring + .075 * landing,
-    ring,
-    chime: rattle ? Math.sin(Math.PI * clamp((t - .04) / .78)) : 0,
-    zoom: Math.max(0, bodyY - 1.22) * .245,
+    bodyX: 18 * side * (1 - .67 * down) + 5 * x,
+    bodyY: 7 - 46 * scale + 42 * hide - 1.5 * surprise - 3 * down,
+    scale,
+    lean: lean + .1 * x + .13 * relief - .06 * surprise,
+    look: (-.24 * side + .54 * x) * (1 - .68 * down) - .15 * peek,
+    nod: (.1 + .32 * y) * (1 - .75 * down) - .08 * down - .18 * surprise + .12 * hide,
+    blink, peek, laugh: relief, alarm: Math.max(surprise, hour ? .79 * (1 - down - relief) : 0),
+    bend: -.35 * x + (hush ? .7 * pulse(.36, .76) - .34 * pulse(1.1, 1.68) : .4 * hide) + .23 * tap,
+    tail: .8 * surprise + .6 * down - .35 * relief - .22 * y,
+    clockX: hour ? 0 : -9 * side,
+    clockYaw: -.24 * side + .21 * x,
+    clockTilt: .045 * tap - .032 * side * down,
+    ring: tap,
+    chime: ring,
+    hide,
+    down,
   };
 }
 
-// 포인터가 정지하면 마지막 자세를 그리고 프레임 예약을 끝낸다.
 export class DeadlineMotion {
   action = 'rest';
-  queued = false;
   start = 0;
   last = 0;
+  queued = false;
   target = { x: 0, y: 0, near: 0 };
   pointer = { ...this.target };
 
   play(action, now) {
-    // 입장 직후 누르면 몸을 내밀 때까지 한 번만 기억한다.
-    if (action === 'jump' && this.action === 'enter' && now - this.start < 680) {
+    if (action === 'hush' && this.action === 'enter' && now - this.start < 660) {
       this.queued = true;
       return;
     }
-    if (action === 'jump' && this.action === 'jump' && now - this.start < 1000 * duration.jump) return;
+    if (action === 'hush' && this.action === 'hush' && now - this.start < 1000 * duration.hush) return;
     this.queued = false;
     this.action = action;
     this.start = now;
@@ -83,7 +69,7 @@ export class DeadlineMotion {
   }
 
   frame(level, now) {
-    if (this.queued && now - this.start >= 680) this.play('jump', this.start + 680);
+    if (this.queued && now - this.start >= 660) this.play('hush', this.start + 660);
     const elapsed = (now - this.start) / 1000;
     if (elapsed >= duration[this.action]) this.action = 'rest';
     let moving = this.action !== 'rest';

@@ -2,107 +2,101 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DeadlineMotion, poseAt } = require('../public/deadline-motion');
-const { createScene } = require('../public/deadline-scene');
-const { createClock } = require('../public/deadline-clock');
-const T = require('../public/vendor/three/three.module.min');
+const { DeadlineMotion, duration, poseAt } = require('../public/deadline-motion');
+const { handAngles } = require('../public/deadline-clock');
 
-test('시계 뒤에서 나타나면 멈추고, 포인터가 떠나면 원래 자세로 돌아간다', () => {
-  const m = new DeadlineMotion();
-  m.play('enter', 0);
-  const frame = t => m.frame('day', t);
+test('시계 뒤에서 나타난 뒤 멈추고 포인터가 떠나면 원래 자세로 돌아간다', () => {
+  const motion = new DeadlineMotion();
+  motion.play('enter', 0);
+  const frame = t => motion.frame('day', t);
   const initial = frame(0);
   const rest = frame(1500);
-  assert.ok(initial.pose.bodyY < rest.pose.bodyY - 1);
+  assert.ok(initial.pose.bodyY > rest.pose.bodyY + 30);
   assert.equal(rest.moving, false);
-  m.point(1, -.4);
-  assert.ok(frame(1516).pose.yaw > rest.pose.yaw);
+  motion.point(1, -.4);
+  const next = frame(1516);
+  assert.ok(next.pose.look > rest.pose.look);
+  assert.ok(next.pose.nod < rest.pose.nod);
+  assert.ok(next.moving);
   for (let t = 1550; t < 2250; t += 20) frame(t);
-  assert.equal(frame(2250).moving, false);
-  assert.ok(frame(2300).pose.clockYaw > rest.pose.clockYaw);
-  m.point();
+  const still = frame(2250);
+  assert.equal(still.moving, false);
+  assert.ok(still.pose.clockYaw > rest.pose.clockYaw);
+  assert.ok(still.pose.look > next.pose.look);
+  motion.point();
   for (let t = 2320; t < 2950; t += 20) frame(t);
   assert.deepEqual(frame(3000), rest);
 });
 
-test('입장 중 클릭은 한 번만 기억하고 공중 회전을 마친 뒤 제자리에 안착한다', () => {
-  const m = new DeadlineMotion();
-  const frame = t => m.frame('soon', t);
+test('등장 중 클릭은 한 번만 기억한다. 놀라서 종을 누르고 한쪽 눈을 뜬 뒤 웃는다', () => {
+  const motion = new DeadlineMotion();
+  const frame = t => motion.frame('soon', t);
   const rest = frame(0);
-  m.play('enter', 0);
-  m.play('jump', 40);
-  m.play('jump', 90);
-  assert.ok(frame(100).pose.bodyY < .5);
-  assert.ok(frame(780).pose.stretch < 1);
-  m.play('jump', 800);
-  const peak = frame(1270).pose;
-  assert.ok(peak.bodyY > rest.pose.bodyY + 1);
-  assert.ok(Math.abs(peak.yaw - rest.pose.yaw - Math.PI) < .01);
-  assert.ok(peak.chime > 0);
-  assert.ok(peak.joy);
-  assert.deepEqual(frame(2400), rest);
+  motion.play('enter', 0);
+  motion.play('hush', 40);
+  motion.play('hush', 90);
+  assert.ok(frame(500).pose.hide > 0);
+  const startle = frame(820).pose;
+  assert.ok(startle.alarm > .9 && startle.chime > .9);
+  motion.play('hush', 835);
+  const pressed = frame(1250).pose;
+  assert.equal(pressed.chime, 0);
+  assert.equal(pressed.down, 1);
+  assert.equal(pressed.blink, 1);
+  assert.ok(pressed.scale < rest.pose.scale);
+  assert.ok(pressed.bodyY > rest.pose.bodyY);
+  const peek = frame(1600).pose;
+  assert.ok(peek.peek > .9 && peek.blink === 1);
+  assert.ok(frame(2250).pose.laugh > .9);
+  assert.deepEqual(frame(2700), rest);
 });
 
-test('마감 시각에 따라 시침과 분침을 함께 옮기고, 종이 울려도 시각을 유지한다', () => {
-  const clock = createClock(T);
-  clock.setTime(0, 0);
-  const rotations = clock.root.children.map(o => o.rotation.z);
-  clock.setTime(23, 59);
-  const changed = clock.root.children.filter((o, i) => o.rotation.z !== rotations[i]);
-  assert.equal(changed.length, 2);
-  clock.ring(1, .5);
-  assert.ok(Math.abs(changed[0].rotation.z + (11 + 59 / 60) * Math.PI / 6) < 1e-8);
-  assert.ok(Math.abs(changed[1].rotation.z + 59 * Math.PI / 30) < 1e-8);
+test('입장과 클릭 직후 창이 오래 멈춰도 이미 끝난 동작을 재생하지 않는다', () => {
+  const m = new DeadlineMotion();
+  const rest = m.frame('hour', 0);
+  m.play('enter', 100);
+  m.play('hush', 110);
+  assert.deepEqual(m.frame('hour', 5000), rest);
+  m.play('hush', 5010);
+  assert.ok(m.frame('hour', 5150).pose.chime > 0);
 });
 
-test('세 단계의 입장·점프와 화면 끝을 바라볼 때 고리와 꼬리까지 카메라 안에 있다', () => {
-  const { scene, camera, pose } = createScene();
-  const vp = new T.Matrix4(), transform = new T.Matrix4(), p = new T.Vector3();
+test('왼쪽, 오른쪽, 정면으로 다르게 기대고 마감 한 시간 전에는 눈이 커진다', () => {
+  const [day, soon, hour] = ['day', 'soon', 'hour'].map(level => poseAt(level, 'rest', 0));
+  assert.ok(day.bodyX < day.clockX && day.look > 0);
+  assert.ok(soon.bodyX > soon.clockX && soon.look < 0);
+  assert.equal(hour.bodyX, hour.clockX);
+  assert.ok(hour.alarm > day.alarm && hour.alarm > soon.alarm);
+  assert.equal(poseAt('day', 'enter', .38).chime, 0);
+  assert.ok(poseAt('soon', 'enter', .38).chime < poseAt('hour', 'enter', .38).chime);
+});
+
+test('끝까지 기울여도 몸은 종에 닿아 있고 클릭이 끝나면 원래 자세를 유지한다', () => {
   for (const level of ['day', 'soon', 'hour']) {
-    for (const action of ['enter', 'jump', 'rest']) {
-      for (const x of [-1, 1]) for (const y of [-1, 1]) {
-        for (const t of action === 'rest' ? [0] : [0, .1, .4, .6, .8, 1.05]) {
-          pose(poseAt(level, action, t, { x, y, near: 1 }));
-          camera.updateMatrixWorld();
-          scene.updateMatrixWorld();
-          vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-          scene.traverseVisible(obj => {
-            if (!obj.isMesh) return;
-            transform.multiplyMatrices(vp, obj.matrixWorld);
-            const vertices = obj.geometry.attributes.position;
-            for (let i = 0; i < vertices.count; i += 3) {
-              p.fromBufferAttribute(vertices, i).applyMatrix4(transform);
-              if (!(Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 && Math.abs(p.z) <= 1)) {
-                assert.fail([level, action, t, x, y, obj.geometry.type, p.x, p.y].join(', '));
-              }
-            }
-          });
-        }
+    for (const x of [-1, 1]) for (const y of [-1, 1]) {
+      const point = { x, y, near: 1 };
+      for (let t = 0; t < duration.hush; t += 1 / 60) {
+        const p = poseAt(level, 'hush', t, point);
+        const bottom = p.bodyY + 42 * p.scale;
+        assert.ok(bottom >= -4 && bottom <= 8);
+        assert.ok(Math.abs(p.lean) < Math.PI / 6);
+        assert.ok(Math.abs(p.bodyX - p.clockX) < 36);
       }
+      const rest = poseAt(level, 'rest', 0, point);
+      const m = new DeadlineMotion();
+      m.point(x, y);
+      m.play('hush', 0);
+      for (let t = 0; t <= 2000; t += 20) m.frame(level, t);
+      assert.deepEqual(m.frame(level, 2100), { pose: rest, moving: false });
     }
   }
 });
 
-test('기울어진 시계 뒤에서 등장하고 착지하는 동안 얼굴이 다이얼을 뚫지 않는다', () => {
-  const { scene, pose } = createScene();
-  const clock = scene.getObjectByName('clock'), kongi = scene.getObjectByName('kongi');
-  const p = new T.Vector3(), inverse = new T.Matrix4(), transform = new T.Matrix4();
-  for (const level of ['day', 'soon', 'hour']) {
-    for (const x of [-1, 0, 1]) {
-      for (const [action, t] of [['enter', .12], ['enter', .2], ['enter', .32], ['enter', .5], ['jump', .12], ['jump', 1.04]]) {
-        pose(poseAt(level, action, t, { x, y: 0, near: Math.abs(x) }));
-        scene.updateMatrixWorld();
-        inverse.copy(clock.matrixWorld).invert();
-        kongi.traverseVisible(obj => {
-          if (!obj.isMesh) return;
-          transform.multiplyMatrices(inverse, obj.matrixWorld);
-          const vertices = obj.geometry.attributes.position;
-          for (let i = 0; i < vertices.count; i += 3) {
-            p.fromBufferAttribute(vertices, i).applyMatrix4(transform);
-            if (p.x * p.x + p.y * p.y < 1 && p.z >= 0) assert.fail([level, x, action, t, p.z].join(', '));
-          }
-        });
-      }
-    }
-  }
+test('시침에 분 단위까지 반영하고 23시 59분의 두 바늘을 구분한다', () => {
+  assert.deepEqual(handAngles(0, 0), [0, 0]);
+  assert.deepEqual(handAngles(12, 0), [0, 0]);
+  assert.deepEqual(handAngles(22, 30), handAngles(10, 30));
+  const [hour, minute] = handAngles(23, 59);
+  assert.ok(Math.abs(hour - (360 - .5) * Math.PI / 180) < 1e-8);
+  assert.ok(Math.abs(minute - 354 * Math.PI / 180) < 1e-8);
 });

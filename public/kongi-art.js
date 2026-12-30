@@ -1,7 +1,6 @@
 // 홈 문구나 앱 상태에 의존하지 않는 콩이 작화. 좌표는 각 장면의 중심 기준이다.
-import { createKongiArt } from './kongi-character.js';
+import { kongiBrush as brush } from './kongi-character.js';
 
-const brush = createKongiArt();
 const { rng, seq, points, cross, cubic, series, grain, deep, gold } = brush;
 const PI = Math.PI,
   TAU = 2 * PI,

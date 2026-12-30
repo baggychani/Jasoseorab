@@ -894,76 +894,8 @@ function preen({ intro: t, reaction: u, hoverWeight: h, tap: v, dx, dy, breath, 
   }
 }
 
-// 마감 알림의 탁상시계. 숫자와 초침은 생략하고 종 두 개와 굵은 바늘을 남긴다.
-const clockRim = points(56, t => [35 * cos(TAU * t), 35 * sin(TAU * t)]);
-const clockDial = points(48, t => [28 * cos(TAU * t), 28 * sin(TAU * t)]);
-const clockBell = series([-15, 1], [-14, -17], [14, -17], [15, 1], [8, 4], [-8, 4], [-15, 1]);
-function alarmClock(rock) {
-  shade(62, 71, 44, 7, 0.3);
-  ctx.save();
-  ctx.translate(62, 30);
-  ctx.rotate(rock);
-  const paint = ramp([-22, -36], [24, 31], ['#fff1ad', gold, '#e3812b']);
-  for (const side of [-1, 1]) {
-    edge([side * 15, 28], [side * 23, 40], 6, accent);
-    edge([side * 23, -27], [side * 29, -36], 4, accent);
-    ctx.save();
-    ctx.translate(side * 28, -31);
-    ctx.rotate(side * 0.63);
-    brush.fill(ctx, clockBell, ramp([-10, -10], [7, 1], ['#fff2ab', '#ffbf3c', '#ed9031']));
-    contour(clockBell, 2.8, ink, 88, 0.45);
-    brush.gesture(ctx, cubic([-10, -4], [-8, -8], [-4, -9], [-2, -9]), 2, '#fff9e3');
-    ctx.restore();
-  }
-  edge([0, -46], [0, -35], 4, accent);
-  edge([-5, -45], [5, -45], 5, accent);
-  brush.fill(ctx, clockRim, paint);
-  brush.tooth(ctx, clockRim, [-35, -35], [35, -35], [-35, 35]);
-  contour(clockRim, 3, ink, 67, 0.35);
-  brush.fill(ctx, clockDial, '#fffbe7');
-  contour(clockDial, 2.2, ink, 62, 0.24);
-  for (let i = 0; i < 12; i++) {
-    const point = r => [cos(PI * i / 6) * r, sin(PI * i / 6) * r];
-    if (i % 3 === 0) edge(point(20), point(24), 3.2, ink, i);
-    else brush.oval(ctx, ...point(23), 1.25, 1.25, 0, ink);
-  }
-  edge([-10, -7], [0, 0], 5, ink);
-  edge([0, 0], [9, -15], 3.8, ink);
-  brush.oval(ctx, 0, 0, 4.5, 4.5, 0, ink);
-  brush.oval(ctx, 0, 0, 2.4, 2.4, 0, gold);
-  ctx.restore();
-}
-
-const clockTail = series([-98, 48], [-96, 59], [-82, 54], [-85, 45], [-88, 37], [-99, 54], [-79, 63], [-71, 67], [-59, 62], [-49, 54]);
-function checkClock({ intro: t }, urgency) {
-  const soon = urgency === 'soon', hour = urgency === 'hour';
-  const look = fade(t, 0.14, 0.56), tilt = wave(t, 0.25, 0.88);
-  const hop = hour ? wave(t, 0.25, 0.61) : 0;
-  const lean = (hour ? -0.16 : soon ? 0.3 : 0.08) * look + (hour ? -0.06 : 0.07) * tilt;
-  const squash = 1 - 0.05 * tilt + 0.07 * hop - (hour ? 0.07 * wave(t, 0.6, 0.82) : 0);
-  shade(-29, 69, 73, 9, 0.3 - 0.1 * hop);
-  brush.gesture(ctx, clockTail, 3, pencilLine(dark), 83);
-  drawKongi(-29 + (soon ? 3 : -2) * tilt, 67 - 59 * squash - 7 * hop, 59, {
-    look: mix(0.12, soon ? 0.48 : hour ? 0.31 : 0.36, look),
-    nod: (hour ? -0.02 : soon ? 0.18 : 0.1) * look,
-    lean, squish: squash, bend: -lean + 0.25 * wave(t, 0.37, 0.95),
-    blink: wave(t, 0.06, 0.23) ** 2,
-    alarm: (hour ? 1 : soon ? 0.28 : 0) * look,
-    compact: true,
-  });
-  const ring = hour ? wave(t, 0, 0.46) * sin(12 * PI * t) : 0;
-  alarmClock(0.1 * ring);
-}
-
 // 프레임마다 같은 크기의 캔버스 안에서 장면별 여백을 맞춘다.
 export const scenes = {
-  clock: {
-    name: 'clock',
-    draw: checkClock,
-    x: 2,
-    y: -4,
-    width: 212,
-  },
   pencil: {
     name: 'pencil',
     draw: birth,
@@ -999,7 +931,7 @@ const buffer = document.createElement('canvas');
 buffer.width = 432;
 buffer.height = 360;
 let ctx = buffer.getContext('2d');
-export function paintKongi(canvas, scene, motion, darkTheme, urgency) {
+export function paintKongi(canvas, scene, motion, darkTheme) {
   const output = canvas.getContext('2d');
   if (!ctx || !output) return;
   bodyTransform = null;
@@ -1012,7 +944,7 @@ export function paintKongi(canvas, scene, motion, darkTheme, urgency) {
   ctx.clearRect(0, 0, buffer.width, buffer.height);
   ctx.setTransform(scale, 0, 0, scale, buffer.width / 2 - scene.x * scale, buffer.height / 2 - scene.y * scale);
   ctx.lineCap = ctx.lineJoin = 'round';
-  scene.draw(motion, urgency);
+  scene.draw(motion);
   output.clearRect(0, 0, canvas.width, canvas.height);
   output.imageSmoothingQuality = 'high';
   output.drawImage(buffer, 0, 0, canvas.width, canvas.height);

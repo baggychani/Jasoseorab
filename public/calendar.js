@@ -183,7 +183,9 @@ const Calendar = (() => {
   function createAlert() {
     const alert = document.createElement('aside');
     alert.className = 'cal-alert';
-    alert.innerHTML = `<jaso-kongi scene="clock" aria-hidden="true"></jaso-kongi>
+    alert.innerHTML = `<button type="button" class="cal-play" aria-label="시계 뒤 콩이와 놀기">
+        <deadline-kongi aria-hidden="true"></deadline-kongi>
+      </button>
       <div class="cal-alert-copy">
         <div class="cal-countdown"></div>
         <div class="cal-target"></div>
@@ -210,9 +212,11 @@ const Calendar = (() => {
     const pending = [empty && `작성 전 ${empty}문항`, unfinished - empty && `분량 확인 ${unfinished - empty}문항`]
       .filter(Boolean).join(' · ');
     alert.dataset.current = reminderId(p);
+    const mascot = $('deadline-kongi', alert);
+    mascot.setAttribute('at', p.deadline.slice(11) || '23:59');
     if (alert.dataset.urgency !== urgency) {
       alert.dataset.urgency = urgency;
-      $('jaso-kongi', alert).setAttribute('urgency', urgency);
+      mascot.setAttribute('urgency', urgency);
     }
     function setText(selector, text) {
       const el = $(selector, alert);

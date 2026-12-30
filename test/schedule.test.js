@@ -167,7 +167,8 @@ test('알림은 앱 재실행·중복 검사 때 반복하지 않고, 폴더나 
   const { calendar, app, children } = open();
   assert.equal(children['.cal-countdown'].textContent, '마감까지 30분');
   assert.equal(children['.cal-resume'].href, '#/p/p/q');
-  assert.equal(children['jaso-kongi'].urgency, 'hour');
+  assert.equal(children['deadline-kongi'].urgency, 'hour');
+  assert.equal(children['deadline-kongi'].at, '10:00');
   assert.equal(app['data-deadline-soon'], true);
   const initial = app.alert;
   now += 60000;
@@ -191,7 +192,7 @@ test('알림은 앱 재실행·중복 검사 때 반복하지 않고, 폴더나 
   S.projects.push({ id: 'other', deadline: '2028-03-01T12:30', name: '다음 기관' });
   calendar.check();
   assert.equal(children['.cal-target'].textContent, '다음 기관');
-  assert.equal(children['jaso-kongi'].urgency, 'soon');
+  assert.equal(children['deadline-kongi'].urgency, 'soon');
   children['.cal-next'].onclick();
   assert.equal(children['.cal-target'].textContent, '회사이름');
   S.projects[0].status = 'submitted';

@@ -9,8 +9,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
       if (active(a) !== active(b)) return active(a) ? -1 : 1;
       if (active(a)) {
-        const da = a.deadline ? new Date(a.deadline).getTime() : Infinity;
-        const db = b.deadline ? new Date(b.deadline).getTime() : Infinity;
+        const da = JasoDeadline.at(a.deadline), db = JasoDeadline.at(b.deadline);
         if (da !== db) return da - db;
       }
       return (b.updatedAt || 0) - (a.updatedAt || 0);
@@ -48,7 +47,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       const href = view === 'home' ? '#/' : '#/' + view;
       const active = S.route.view === view ? 'active' : '';
       const n = view === 'archive' ? S.projects.filter(p => p.archivedAt).length : count ? liveItems(view).length : null;
-      const amount = n !== null && !compact ? `<span class="count">${n}</span>` : '';
+      const amount = view === 'calendar' ? '<span class="cal-indicator">마감 임박</span>' : n !== null && !compact ? `<span class="count">${n}</span>` : '';
       return `<a href="${href}" class="${compact ? 'rail-tab ' : ''}${active}" title="${label}">${navIcon(view)}<span>${compact && short ? short : label}</span>${amount}</a>`;
     }).join('');
   }
@@ -444,6 +443,8 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     renderNav();
     if (S.route.view === 'home') renderHome();
     if (S.route.view === 'archive') renderArchive();
+    if (S.route.view === 'calendar') renderCalendar();
+    if (typeof Calendar !== 'undefined') Calendar.check();
     if (S.route.view === 'search') renderSearch();
     await saveNow();
     if (findProject(p.id) !== p || !!p.archivedAt !== archive || S.conflict) return;

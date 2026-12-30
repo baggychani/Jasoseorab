@@ -12,7 +12,11 @@ const JasoDeadline = (() => {
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === match[1];
   }
 
-  return { isValid };
+  // 날짜만 지정한 경우 기기 현지 시각 23시 59분에 마감한다. 마감 미정은 정렬할 때 맨 뒤로 보낸다.
+  const local = value => value.length === 10 ? value + 'T23:59' : value;
+  const at = value => value && isValid(value) ? Date.parse(local(value)) : Infinity;
+
+  return { isValid, local, at };
 })();
 
 if (typeof module !== 'undefined') module.exports = JasoDeadline;

@@ -24,6 +24,16 @@ async function setup(name, intro = false) {
   };
 }
 
+test('마감 시계는 한 번 움직인 뒤 멈추고 클릭과 마우스에 반응하지 않는다', async () => {
+  const { m, times, play, click, point } = await setup('clock', true);
+  click();
+  point(true);
+  play(times.duration);
+  assert.equal(m.phase, 'still');
+  assert.equal(m.pose.intro, 1);
+  assert.equal(m.inside, false);
+});
+
 test('입장을 중단하지 않고 클릭 하나만 기억한다', async () => {
   const { m, times, play, click } = await setup('pencil', true);
   click();

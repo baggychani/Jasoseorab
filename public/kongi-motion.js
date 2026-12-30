@@ -8,6 +8,7 @@ const between = (min, max) => min + Math.random() * (max - min);
 // 시간은 밀리초, exitDelay는 해제 동작 중 원래 자세로 돌아가기 전에 기다릴 비율이다.
 // special은 가끔 하는 큰 동작의 간격이다. 없으면 10~25초를 쓴다.
 export const timings = {
+  clock: { duration: 1050, once: true },
   pencil: { duration: 2190, reactionDuration: 900, exitDuration: 1450, exitDelay: 0.51, clickDuration: 1580 },
   sleep: { duration: 2430, reactionDuration: 2650, exitDuration: 500, exitDelay: 0, clickDuration: 1760 },
   plane: { duration: 1890, reactionDuration: 1640, exitDuration: 880, exitDelay: 0.32, clickDuration: 1690 },
@@ -114,6 +115,7 @@ export class KongiMotion {
   }
 
   point(inside, x, y, now) {
+    if (timings[this.#name].once) return;
     const entered = inside && !this.inside;
     this.inside = inside;
     this.#x = Math.max(-1, Math.min(1, x));
@@ -124,6 +126,7 @@ export class KongiMotion {
   }
 
   click(now) {
+    if (timings[this.#name].once) return;
     if (this.phase === 'intro') this.#queued = true;
     else if (this.phase !== 'click') this.#begin('click', now);
   }
@@ -187,6 +190,13 @@ export class KongiMotion {
   }
 
   frame(now) {
+    // 알림에서는 시계를 한 번 보고 멈춘다. 다른 탭에서 돌아와도 이 자세를 유지한다.
+    if (timings[this.#name].once && now >= this.#epoch) {
+      this.phase = 'still';
+      this.fast = false;
+      this.pose = still;
+      return this.pose;
+    }
     this.#advance(now);
     const { phase, pose: last } = this;
     const from = this.#from,

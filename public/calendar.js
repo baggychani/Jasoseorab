@@ -1,13 +1,15 @@
 'use strict';
 
 const Calendar = (() => {
-  const { today, weekday, labels, active, valid, at, period, move, progress } = JasoSchedule;
+  const { today, weekday, labels, active, valid, at, period, move, progress, timing } = JasoSchedule;
   const days = ['월', '화', '수', '목', '금', '토', '일'];
   const md = day => `${+day.slice(5, 7)}월 ${+day.slice(8)}일`;
   const fullDate = day => `${md(day)} (${days[weekday(day)]})`;
   const projectLink = (id, qid) => `#/p/${encodeURIComponent(id)}${qid ? '/' + encodeURIComponent(qid) : ''}`;
   const folder = () => JasoDrafts.folderKey(S.dataDir, S.listFolderId);
   let anchor, selected, mode = 'month', shownToday;
+
+  const expanded = new Map();
 
   function heading(range) {
     const start = range[0], end = range.at(-1);
@@ -29,7 +31,7 @@ const Calendar = (() => {
   }
 
   function editButton(item) {
-    return `<button class="btn small" data-act="project-settings" data-pid="${esc(item.id)}" aria-label="${esc(item.name)} 일정 설정">일정 설정</button>`;
+    return `<button class="link-btn cal-settings" data-act="project-settings" data-pid="${esc(item.id)}" aria-label="${esc(item.name)} 일정 설정">일정 설정</button>`;
   }
 
   function eventRow(item) {
@@ -45,44 +47,47 @@ const Calendar = (() => {
     </li>`;
   }
 
-  function workRow(p) {
-    const { unfinished, first, empty, amounts } = progress(p);
-    const amountText = amounts.map(({ unit, suffix, short, over, room }) => {
-      const text = [short && `최소까지 ${fmt(short)}${suffix} 부족`, over && `${fmt(over)}${suffix} 초과`,
-        room && `${fmt(room)}${suffix} 여유`].filter(Boolean);
-      return `<div>${unit} · ${text.join(' / ') || '분량 충족'}</div>`;
-    }).join('');
-    const due = valid(p.deadline) ? p.deadline.replace('T', ' ') + ' 마감' : '마감 미정';
+  function questionRow(pid, q, index) {
+    const { blank, short, over, max, min, count, suffix, rule } = q;
+    const target = max || min;
+    const ratio = target ? Math.min(100, count / target * 100) : 0;
+    const mark = min && min < max ? `<i style="left:${min / max * 100}%"></i>` : '';
+    const meter = target ? `<span class="cal-meter" aria-hidden="true"><span style="width:${ratio}%"></span>${mark}</span>` : '';
+    const state = blank ? 'blank' : over ? 'over' : short ? 'short' : 'ok';
+    const status = blank ? '작성 전' : over ? `${fmt(over)}${suffix} 초과` : short ? `${fmt(short)}${suffix} 부족` : '';
+    const range = max ? ` / ${fmt(max)}${suffix}` : min ? `${suffix} · 최소 ${fmt(min)}${suffix}` : suffix;
+    const limit = [rule, min && `최소 ${fmt(min)}${suffix}`, max && `최대 ${fmt(max)}${suffix}`, !target && '제한 없음'].filter(Boolean).join(' · ');
+    const title = q.title || '제목 없는 문항';
     return `<li>
-      <a href="${projectLink(p.id, first)}">
-        <span>${esc(p.name)}${p.role ? ' · ' + esc(p.role) : ''}</span>
-        <span class="small muted">${due}${p.status === 'hold' ? ' · 보류' : ''}</span>
+      <a class="cal-question" data-state="${state}" href="${projectLink(pid, q.id)}" title="${esc(title)} · ${limit}">
+        <span class="cal-q-name"><span>${index + 1}.</span>${esc(title)}</span>
+        <span class="cal-q-track">${meter}</span>
+        <span class="cal-amount">${blank ? '' : fmt(count) + range}</span>
+        <span class="cal-q-state">${status}</span>
+        <span class="cal-sr">${limit}</span>
       </a>
-      <div class="cal-left">
-        ${p.questions.length ? `${p.questions.length}문항 중 ${unfinished}문항 남음${empty ? ` · 빈 답변 ${empty}개` : ''}` : '문항 없음'}
-        <div class="small">${amountText || (p.questions.length ? '분량 제한 없음' : '')}</div>
-      </div>
-      ${editButton(p)}
     </li>`;
   }
 
-  function exportDialog(all, visible) {
-    openModal(`<div class="modal-head"><h3>달력 파일 내보내기</h3>
-      <button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>
-      <label class="field"><span class="f-label">일정 범위</span><select id="cal-range">
-        <option value="all">모든 일정 (${all.length}건)</option>
-        <option value="visible" ${visible.length ? '' : 'disabled'}>${selected ? fullDate(selected) : heading(period(anchor, mode))} (${visible.length}건)</option>
-      </select></label>
-      <label class="check"><input type="checkbox" id="cal-names">기관·회사명과 자격·스펙 이름 포함</label>
-      <p class="small">기본 설정에서는 일정 종류와 일시만 표시합니다. 답변·메모·첨부파일은 포함하지 않습니다.</p>
-      <p class="small muted">제출 전인 지원서의 마감 24시간 전 알림을 함께 저장합니다. 날짜만 있는 마감은 23시 59분 기준이며 알림 지원 여부는 달력 앱에 따라 달라요.</p>
-      <div class="modal-foot"><span class="grow"></span><button class="btn" data-act="modal-close">취소</button>
-      <button class="btn primary" id="cal-download">.ics 파일 저장</button></div>`);
-    $('#cal-download').onclick = () => {
-      const items = $('#cal-range').value === 'all' ? all : visible;
-      download(`자소서랍-지원일정-${today()}.ics`, JasoSchedule.ics(items, $('#cal-names').checked), 'text/calendar;charset=utf-8');
-      closeModal();
-    };
+  function deadlineLabel(value) {
+    const { label, exact, urgency } = timing(value);
+    return `<span class="cal-deadline" data-deadline="${esc(value)}" data-urgency="${urgency}" title="${exact}">${label}</span>`;
+  }
+
+  function workRow(p, index) {
+    const { first, rows } = progress(p);
+    const name = [p.name, p.role].filter(Boolean).join(' · ');
+    const opened = rows.length && (expanded.get(p.id) ?? index < 3);
+    return `<article class="cal-project" data-project="${esc(p.id)}">
+      <header>
+        ${rows.length ? `<button class="icon-btn cal-fold" aria-expanded="${!!opened}" aria-controls="cal-questions-${index}"
+          aria-label="${esc(name)} 문항 목록"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5"/></svg></button>` : ''}
+        <a class="cal-project-name" href="${projectLink(p.id, first)}">${esc(name)}${p.status === 'hold' ? ' · 보류' : ''}</a>
+        ${deadlineLabel(p.deadline)}${editButton(p)}
+      </header>
+      ${rows.length ? `<ul id="cal-questions-${index}" ${opened ? '' : 'hidden'}>${rows.map((q,i) => questionRow(p.id, q, i)).join('')}</ul>`
+        : '<div class="small muted">등록한 문항 없음</div>'}
+    </article>`;
   }
 
   function draw(all) {
@@ -117,17 +122,15 @@ const Calendar = (() => {
         <div class="cal-agenda-head"><h2 aria-live="polite">${title} <span class="count">${visible.length}</span></h2>
           ${selected ? `<button class="link-btn" data-cal="clear">이 ${name} 전체</button>` : ''}</div>
         ${visible.length ? `<ul>${visible.map(eventRow).join('')}</ul>`
-          : `<p class="cal-empty">등록한 일정이 없어요.${selected ? '' : '<br>지원서 설정에서 날짜를 지정해 보세요.'}</p>`}
+          : `<p class="cal-empty">등록한 일정이 없어요.</p>`}
       </section>`;
-    $('[data-cal-export]').onclick = () => exportDialog(all, visible);
   }
 
   function render() {
     if (!anchor || anchor === shownToday && !selected) anchor = today();
     shownToday = today();
     const all = JasoSchedule.events(S.projects, liveItems('specs'));
-    const pending = S.projects.filter(active).sort((a, b) =>
-      (valid(a.deadline) ? at(a.deadline) : Infinity) - (valid(b.deadline) ? at(b.deadline) : Infinity));
+    const pending = S.projects.filter(active).sort((a, b) => at(a.deadline) - at(b.deadline));
     const count = view => {
       const range = new Set(period(shownToday, view));
       return pending.filter(p => valid(p.deadline) && range.has(p.deadline.slice(0, 10))).length;
@@ -136,18 +139,23 @@ const Calendar = (() => {
       <header class="page-head"><div><h1>지원 일정</h1>
         <p class="cal-summary">제출 전 마감 · <button class="link-btn" data-cal="this-week">이번 주 ${count('week')}건</button>
           · <button class="link-btn" data-cal="this-month">이번 달 ${count('month')}건</button></p></div>
-        <div class="cal-actions"><button class="btn" data-cal-export ${all.length ? '' : 'disabled'}>${NAV_I.download}달력 내보내기</button>
-        <button class="btn primary" data-act="new-project">+ 새 지원서</button></div></header>
+        <button class="btn primary" data-act="new-project">+ 새 지원서</button></header>
       <div id="cal-board"></div>
-      <p class="cal-note">제출 전인 지원서는 마감 24시간 전부터 앱에서 알려 드려요. 마감 시각을 입력하지 않으면 23시 59분을 기준으로 해요.</p>
       <section class="cal-work">
-        <h2>남은 작성 분량 <span class="count">${pending.length}</span></h2>
-        ${pending.length ? `<p class="small muted">답변이 비었거나 분량을 벗어난 문항을 셉니다. 지원서를 누르면 첫 번째 해당 문항으로 이동해요.</p>
-          <ul>${pending.map(workRow).join('')}</ul>` : '<p class="cal-empty">작성 중이거나 보류한 지원서가 없어요.</p>'}
+        <h2>남은 작성 분량</h2>
+        ${pending.length ? pending.map(workRow).join('') : '<p class="cal-empty">작성 중인 지원서가 없어요.</p>'}
       </section>
     </div>`;
     draw(all);
     $('.calendar').onclick = e => {
+      const fold = e.target.closest('.cal-fold');
+      if (fold) {
+        const list = document.getElementById(fold.getAttribute('aria-controls'));
+        list.hidden = !list.hidden;
+        fold.setAttribute('aria-expanded', String(!list.hidden));
+        expanded.set(fold.closest('.cal-project').dataset.project, !list.hidden);
+        return;
+      }
       const action = e.target.closest('[data-cal]')?.dataset.cal;
       if (!action) return;
       if (action === 'month' || action === 'week') mode = action;
@@ -168,46 +176,106 @@ const Calendar = (() => {
 
   let running = false, scope;
   const seen = new Set();
+  // 다른 지원서를 제출해도 이전에 닫은 마감이 다시 나타나지 않도록 현재 알림에 담긴 항목만 순회한다.
+  const showing = new Set();
   const reminderId = p => p.id + '/' + p.deadline;
-  function notify() {
-    if (document.hidden || $('#app').inert || ['new', 'transfer'].includes(S.route.view)) return;
+
+  function createAlert() {
+    const alert = document.createElement('aside');
+    alert.className = 'cal-alert';
+    alert.innerHTML = `<jaso-kongi scene="clock" aria-hidden="true"></jaso-kongi>
+      <div class="cal-alert-copy">
+        <div class="cal-countdown"></div>
+        <div class="cal-target"></div>
+        <div class="cal-alert-date"></div>
+        <div class="cal-alert-progress"></div>
+        <div class="cal-alert-actions">
+          <a class="cal-resume"></a>
+          <button class="link-btn cal-next" hidden></button>
+        </div>
+      </div>
+      <button class="icon-btn cal-dismiss" aria-label="마감 알림 닫기">✕</button>`;
+    $('.cal-dismiss', alert).onclick = () => alert.remove();
+    $('.cal-resume', alert).onclick = () => alert.remove();
+    $('.cal-next', alert).onclick = () => notify(true);
+    alert.setAttribute('role', 'status');
+    return alert;
+  }
+
+  // 분 단위로 시간만 바뀔 때는 그림과 키보드 초점, 선택 중인 알림을 유지한다.
+  function updateAlert(alert, p, index, total, now) {
+    const { remaining, local, urgency } = timing(p.deadline, now);
+    const { first, empty, unfinished } = progress(p);
+    const name = [p.name, p.role].filter(Boolean).join(' · ');
+    const pending = [empty && `작성 전 ${empty}문항`, unfinished - empty && `분량 확인 ${unfinished - empty}문항`]
+      .filter(Boolean).join(' · ');
+    alert.dataset.current = reminderId(p);
+    if (alert.dataset.urgency !== urgency) {
+      alert.dataset.urgency = urgency;
+      $('jaso-kongi', alert).setAttribute('urgency', urgency);
+    }
+    function setText(selector, text) {
+      const el = $(selector, alert);
+      if (el.textContent !== text) el.textContent = text;
+      return el;
+    }
+    setText('.cal-countdown', '마감까지 ' + remaining);
+    setText('.cal-target', name).title = name;
+    setText('.cal-alert-date', local);
+    setText('.cal-alert-progress', pending).hidden = !pending;
+    const resume = setText('.cal-resume', unfinished ? '이어서 작성하기 →' : '지원서 확인하기 →');
+    resume.href = projectLink(p.id, first);
+    setText('.cal-next', `다음 마감  ${index + 1}/${total}`).hidden = total < 2;
+  }
+
+  function notify(next = false) {
+    const app = $('#app');
+    if (document.hidden || app.inert) return;
     const key = 'calendar.reminders.' + folder();
     if (key !== scope) {
       scope = key;
       seen.clear();
       $('.cal-alert')?.remove();
     }
-    const due = JasoSchedule.reminders(S.projects);
+    const now = Date.now();
+    const due = JasoSchedule.reminders(S.projects, now);
     const previous = $('.cal-alert');
+    app.toggleAttribute('data-deadline-soon', due.length > 0);
     if (!due.length) return previous?.remove();
+    if (['new', 'transfer'].includes(S.route.view)) return;
     const stored = store.get(key, []);
     if (Array.isArray(stored)) for (const id of stored) seen.add(id);
-    const ids = due.map(reminderId);
-    if (!previous && ids.every(id => seen.has(id))) return;
-    const signature = JSON.stringify(ids);
-    if (previous?.dataset.ids === signature) return;
-    const alert = previous || document.createElement('aside');
-    alert.className = 'cal-alert';
-    alert.dataset.ids = signature;
-    alert.innerHTML = `<div role="status">24시간 안에 지원서 ${ids.length}건이 마감돼요.</div>
-      <div class="small">${due.length > 1 ? '첫 마감 · ' : ''}${fullDate(due[0].deadline.slice(0, 10))} ${due[0].deadline.slice(11) || '23:59'}</div>
-      <a href="#/calendar" class="link-btn">일정 보기</a>
-      <button class="icon-btn" aria-label="마감 알림 닫기">✕</button>`;
-    $('button', alert).onclick = () => alert.remove();
-    $('a', alert).onclick = () => {
-      alert.remove();
-      anchor = selected = due[0].deadline.slice(0, 10);
-      if (S.route.view === 'calendar') render();
-    };
-    $('#app').append(alert);
-    ids.forEach(id => seen.add(id));
-    store.set(key, ids);
+    if (!previous) showing.clear();
+    const pending = due.filter(p => showing.has(reminderId(p)) || !seen.has(reminderId(p)));
+    if (!pending.length) return previous?.remove();
+    const ids = pending.map(reminderId);
+    const unseen = ids.findIndex(id => !seen.has(id));
+    let index = ids.indexOf(previous?.dataset.current);
+    if (next) index = (index + 1) % pending.length;
+    else if (unseen !== -1) index = unseen;
+    if (index < 0) index = 0;
+    const alert = previous || createAlert();
+    updateAlert(alert, pending[index], index, pending.length, now);
+    if (!previous) app.append(alert);
+    showing.clear();
+    for (const id of ids) showing.add(id);
+    if (unseen !== -1) {
+      for (const id of ids) seen.add(id);
+      store.set(key, due.map(reminderId));
+    }
   }
 
   function check() {
     if (!running || document.hidden) return;
-    if (S.route.view === 'calendar' && shownToday !== today()) render();
-    if (navigator.locks) navigator.locks.request('jasoseorab-deadline', notify).catch(notify);
+    if (S.route.view === 'calendar') {
+      if (shownToday !== today()) render();
+      else for (const el of $$('.cal-deadline')) {
+        const { label, urgency } = timing(el.dataset.deadline);
+        if (el.textContent !== label) el.textContent = label;
+        el.dataset.urgency = urgency;
+      }
+    }
+    if (navigator.locks) navigator.locks.request('jasoseorab-deadline', () => notify()).catch(() => notify());
     else notify();
   }
 

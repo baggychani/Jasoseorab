@@ -2,9 +2,25 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isSubmitted, qEmpty, setAnswer, parseLimit, parseQuestions, byteLen, textCounts, byteSamples, detectByteRule, moveComments } = require('../public/writing');
+const { isSubmitted, qEmpty, setAnswer, parseLimit, parseQuestions, byteLen, measure, textCounts, byteSamples, detectByteRule, moveComments } = require('../public/writing');
 
 const defaults = Object.freeze({ unit: 'bytes', min: 0, max: 1000, enc: 'utf8', nl: 1 });
+
+test('문항별 분량은 편집 중 집계한 값과 다시 계산한 값이 같다', () => {
+  for (const text of ['가 나\r\n🌱\tA', '', 'abc\r끝', '  \u3000']) {
+    for (const nl of [1, 2]) {
+      const counts = textCounts(text, nl);
+      for (const unit of ['chars', 'charsNoSpace', 'bytes', 'none']) {
+        for (const enc of ['utf8', 'euckr']) {
+          const limit = { unit, enc, nl };
+          const expected = counts[unit === 'bytes' ? enc : unit === 'none' ? 'chars' : unit];
+          assert.equal(measure(text, limit), expected);
+          assert.equal(measure(text, limit, counts), expected);
+        }
+      }
+    }
+  }
+});
 
 test('첫 입력·전체 삭제·복원은 본문과 수정 시각만 갱신한다', () => {
   const q = { content: '', memo: '개요' };

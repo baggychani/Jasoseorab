@@ -26,6 +26,18 @@ const JasoWriting = (() => {
     return b;
   }
 
+  // 달력과 편집기에서 한 문항의 분량을 같은 방식으로 센다. 입력 중에는 이미 센 값을 재사용한다.
+  function measure(text, { unit, enc, nl }, counts) {
+    if (unit === 'bytes') return counts?.[enc === 'euckr' ? 'euckr' : 'utf8'] ?? byteLen(text, enc, nl);
+    const excludeSpaces = unit === 'charsNoSpace';
+    if (counts) return excludeSpaces ? counts.charsNoSpace : counts.chars;
+    let n = 0;
+    for (const ch of String(text || '').replace(/\r\n?/g, '\n')) {
+      if (!excludeSpaces || !/\s/.test(ch)) n++;
+    }
+    return n;
+  }
+
   // 본문 입력 시 네 가지 분량을 함께 센다. for...of는 이모지도 코드 포인트 단위로 읽는다.
   function textCounts(text, nl = 1) {
     const newline = Number(nl) || 1;
@@ -194,7 +206,7 @@ const JasoWriting = (() => {
     }
   }
   return { isSubmitted, qEmpty, setAnswer,
-    parseLimit, parseQuestions, byteLen, textCounts, byteSamples, detectByteRule, moveComments };
+    parseLimit, parseQuestions, byteLen, measure, textCounts, byteSamples, detectByteRule, moveComments };
 })();
 
 if (typeof module !== 'undefined') module.exports = JasoWriting;

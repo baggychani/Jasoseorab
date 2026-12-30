@@ -27,7 +27,7 @@ function fmtTime(t) {
 
 function fmtDeadline(s) {
   if (!s) return '';
-  const d = new Date(s);
+  const d = new Date(JasoDeadline.local(s));
   if (isNaN(d)) return s;
   const days = ['일', '월', '화', '수', '목', '금', '토'];
   const time = s.includes('T') ? ` ${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
@@ -36,7 +36,7 @@ function fmtDeadline(s) {
 
 function dday(deadline) {
   if (!deadline) return null;
-  const d = new Date(deadline);
+  const d = new Date(JasoDeadline.local(deadline));
   if (isNaN(d)) return null;
   const a = new Date(); a.setHours(0, 0, 0, 0);
   const b = new Date(d); b.setHours(0, 0, 0, 0);
@@ -120,16 +120,8 @@ const UNIT_NAME = { bytes: '바이트', chars: '글자 (공백 포함)', charsNo
 
 function normText(t) { return String(t || '').replace(/\r\n?/g, '\n'); }
 
-const byteLen = JasoWriting.byteLen;
-
-function charLen(text) { return [...normText(text)].length; }
-function charLenNoSpace(text) { return [...normText(text).replace(/\s/g, '')].length; }
-
-function measure(text, L = DEFAULT_LIMIT, counts) {
-  if (L.unit === 'chars' || L.unit === 'none') return counts?.chars ?? charLen(text);
-  if (L.unit === 'charsNoSpace') return counts?.charsNoSpace ?? charLenNoSpace(text);
-  return counts?.[L.enc === 'euckr' ? 'euckr' : 'utf8'] ?? byteLen(text, L.enc, L.nl);
-}
+function charLen(text) { return JasoWriting.measure(text, { unit: 'chars' }); }
+function measure(text, L = DEFAULT_LIMIT, counts) { return JasoWriting.measure(text, L, counts); }
 
 function meterState(v, L) {
   const max = Number(L.max) || 0, min = Number(L.min) || 0;
@@ -445,14 +437,15 @@ function render() {
   else if (v === 'backup') renderBackup();
   else renderHome();
   renderNav();
+  if (typeof Calendar !== 'undefined') Calendar.check();
   setSaveState(S.saveState);
 }
 
 // 다른 지원서의 설정을 고쳐도 쓰던 편집기와 입력 중인 양식은 그대로 둔다.
 function refreshProjectViews(p) {
   const view = S.route.view;
-  if (typeof Calendar !== 'undefined') Calendar.check();
   if (view === 'project' && (S.current?.pid === p.id || S.tabs?.items.some(t => t.pid === p.id))) return render();
+  if (typeof Calendar !== 'undefined') Calendar.check();
   renderNav();
   WorkspaceTabs.drawBar();
   if (view === 'home') renderHome();

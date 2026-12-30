@@ -4,7 +4,7 @@ import { KongiMotion, still } from './kongi-motion.js';
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 class JasoKongi extends HTMLElement {
-  static observedAttributes = ['scene'];
+  static observedAttributes = ['scene', 'urgency'];
 
   #canvas = document.createElement('canvas');
   #theme = new MutationObserver(() => this.#draw());
@@ -51,8 +51,10 @@ class JasoKongi extends HTMLElement {
     this.#stop();
   }
 
-  attributeChangedCallback() {
-    if (this.isConnected && this.#canvas.parentNode) this.#selectScene();
+  attributeChangedCallback(key, before, after) {
+    if (!this.isConnected || !this.#canvas.parentNode || before === after) return;
+    if (key === 'scene') this.#selectScene();
+    else if (this.#scene?.name === 'clock') this.#reset(true);
   }
 
   #selectScene() {
@@ -76,7 +78,13 @@ class JasoKongi extends HTMLElement {
   #draw() {
     if (!this.#scene) return;
     const motion = this.#motion;
-    this.#hit = paintKongi(this.#canvas, this.#scene, motion?.pose ?? still, document.documentElement.dataset.theme === 'dark');
+    this.#hit = paintKongi(
+      this.#canvas,
+      this.#scene,
+      motion?.pose ?? still,
+      document.documentElement.dataset.theme === 'dark',
+      this.getAttribute('urgency'),
+    );
     if (motion?.phase === 'idle' || (motion?.phase === 'hover' && motion.pose.reaction === 0)) this.#restHit = this.#hit;
   }
 
@@ -87,13 +95,14 @@ class JasoKongi extends HTMLElement {
 
   #resume() {
     this.#stop();
-    if (!this.isConnected || !this.#motion || !this.#inView) return;
+    if (!this.isConnected || !this.#motion || this.#motion.phase === 'still' || !this.#inView) return;
     this.#animation = requestAnimationFrame(this.#tick);
   }
 
   #tick = now => {
     this.#motion.frame(now);
     this.#draw();
+    if (this.#motion.phase === 'still') return;
     // 호흡과 비행은 천천히, 짧은 반응은 촘촘하게 그린다.
     this.#timer = setTimeout(
       () => {

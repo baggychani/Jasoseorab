@@ -35,8 +35,7 @@ const JasoSchedule = ((deadline, writing) => {
 
   const active = p => !p.archivedAt && !writing.isSubmitted(p);
   const valid = value => !!value && deadline.isValid(value);
-  // 날짜만 입력한 마감은 당일 23:59까지로 본다. 시각은 항상 이 기기의 시간대다.
-  const at = value => Date.parse(value.length === 10 ? value + 'T23:59' : value);
+  const { at } = deadline;
 
   function events(projects, specs) {
     const items = [];
@@ -55,84 +54,72 @@ const JasoSchedule = ((deadline, writing) => {
       add(p, 'interviewDate');
     }
     for (const x of specs) if (!x.noExpiry && x.expires?.length === 10) add(x, 'expires');
-    return items.sort((a, b) => a.value.localeCompare(b.value));
+    const order = item => item.type === 'deadline' ? deadline.local(item.value) : item.value;
+    return items.sort((a, b) => order(a).localeCompare(order(b)));
   }
 
   function reminders(projects, now = Date.now()) {
     return projects.filter(p => {
-      if (!active(p) || !valid(p.deadline)) return false;
+      if (!active(p)) return false;
       const left = at(p.deadline) - now;
       return left > 0 && left <= DAY;
     }).sort((a, b) => at(a.deadline) - at(b.deadline));
   }
 
-  // 최소 미달분·최대 초과분을 상계하지 않고, 문항별로 사용 가능한 분량도 따로 센다.
+  // 같은 날짜의 자정 차이 대신 지역 날짜의 차이를 센다. 24시간 알림은 실제 경과 시간을 쓴다.
+  function timing(value, now = Date.now()) {
+    if (!valid(value)) return { label: '마감 미정', exact: '', urgency: '' };
+    const day = value.slice(0, 10), current = today(new Date(now));
+    const days = (Date.parse(day) - Date.parse(current)) / DAY;
+    const year = day.slice(0, 4) === current.slice(0, 4) ? '' : day.slice(0, 4) + '년 ';
+    const date = `${year}${+day.slice(5, 7)}월 ${+day.slice(8)}일`;
+    const [hour, minute] = deadline.local(value).slice(11).split(':').map(Number);
+    const time = `${hour < 12 ? '오전' : '오후'} ${hour % 12 || 12}시${minute ? ' ' + minute + '분' : ''}`;
+    const exact = `${date} ${time} 마감`;
+    const left = at(value) - now;
+    if (left <= 0) return { label: '마감 지남 · ' + date, exact, urgency: 'past' };
+    const when = days === 0 ? '오늘' : days === 1 ? '내일' : date;
+    const local = `${when} ${time} 마감`;
+    if (left > DAY) return { label: days === 1 ? local : `D-${days} · ${date} ${time}`, exact, urgency: '' };
+    const minutes = Math.floor(left / 60000);
+    const remaining = [minutes >= 60 && Math.floor(minutes / 60) + '시간', minutes % 60 && minutes % 60 + '분']
+      .filter(Boolean).join(' ') || '1분 미만';
+    const urgency = left <= 3600000 ? 'hour' : left <= 6 * 3600000 ? 'soon' : 'day';
+    return { label: remaining + ' 남음', exact, local, remaining, urgency };
+  }
+
+  function questionProgress(q, fallback) {
+    const limit = q.limit || fallback || {};
+    const { unit, enc, nl } = limit;
+    const min = unit === 'none' ? 0 : Math.max(0, Number(limit.min) || 0);
+    const max = unit === 'none' ? 0 : Math.max(0, Number(limit.max) || 0);
+    const bytes = unit === 'bytes';
+    const count = writing.measure(q.content, limit);
+    const blank = writing.qEmpty(q);
+    const short = Math.max(0, min - count), over = max ? Math.max(0, count - max) : 0;
+    return {
+      id: q.id, title: q.title, count, min, max, blank, short, over,
+      suffix: bytes ? '바이트' : '자',
+      rule: bytes ? `${enc === 'euckr' ? 'EUC-KR' : 'UTF-8'} · 줄바꿈 ${Number(nl) === 2 ? 2 : 1}바이트`
+        : unit === 'charsNoSpace' ? '공백 제외' : '공백 포함',
+    };
+  }
+
   function progress(project) {
     let unfinished = 0, empty = 0, first;
-    const amounts = new Map();
-    for (const q of project.questions) {
-      const blank = writing.qEmpty(q);
-      if (blank) empty++;
-      const limit = q.limit || project.defaultLimit;
-      let short = 0, over = 0;
-      if (limit && limit.unit !== 'none' && (limit.min || limit.max)) {
-        const bytes = limit.unit === 'bytes';
-        const enc = limit.enc === 'euckr' ? 'EUC-KR' : 'UTF-8';
-        const unit = bytes ? `${enc} · 줄바꿈 ${Number(limit.nl) === 2 ? 2 : 1}B`
-          : limit.unit === 'charsNoSpace' ? '공백 제외' : '공백 포함';
-        const n = bytes ? writing.byteLen(q.content, limit.enc, limit.nl) : writing.textCounts(q.content)[limit.unit];
-        const amount = amounts.get(unit) || { unit, suffix: bytes ? '바이트' : '자', short: 0, over: 0, room: 0 };
-        short = Math.max(0, (limit.min || 0) - n);
-        over = limit.max ? Math.max(0, n - limit.max) : 0;
-        amount.short += short;
-        amount.over += over;
-        amount.room += Math.max(0, (limit.max || 0) - n);
-        amounts.set(unit, amount);
-      }
-      if (blank || short || over) {
+    const rows = (project.questions || []).map(q => {
+      const row = questionProgress(q, project.defaultLimit);
+      if (row.blank) empty++;
+      if (row.blank || row.short || row.over) {
         unfinished++;
         first ||= q.id;
       }
-    }
-    return { unfinished, empty, first, amounts: [...amounts.values()] };
+      return row;
+    });
+    return { unfinished, empty, first, rows };
   }
 
-  // iCalendar 텍스트 이스케이프와 75옥텟 접기. 한글·이모지의 바이트 중간에서 자르지 않는다.
-  const escapeText = s => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[\\;,]/g, '\\$&');
-  const stamp = date => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  function fold(line) {
-    if (line.length * 3 <= 75) return line;
-    let result = '', size = 0;
-    for (const ch of line) {
-      const n = writing.byteLen(ch);
-      if (size + n > 75) { result += '\r\n '; size = 1; }
-      result += ch;
-      size += n;
-    }
-    return result;
-  }
-
-  function ics(items, includeNames, now = new Date()) {
-    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Jasoseorab//Schedule//KO', 'CALSCALE:GREGORIAN'];
-    for (const item of items) {
-      const { type, name, value, time, id } = item;
-      const summary = labels[type] + (includeNames ? ' · ' + escapeText(name) : '');
-      lines.push('BEGIN:VEVENT', `UID:${type}-${encodeURIComponent(id)}@jasoseorab.local`,
-        'DTSTAMP:' + stamp(now),
-        time ? 'DTSTART:' + value.replace(/[-:]/g, '') + '00' : 'DTSTART;VALUE=DATE:' + value.replace(/-/g, ''),
-        'SUMMARY:' + summary, 'TRANSP:TRANSPARENT');
-      if (type === 'deadline' && active(item) && at(value) > now.getTime()) {
-        // 종일 일정은 자정이 기준이므로, 앱과 같은 마감 알림 시각을 UTC로 명시한다.
-        lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:지원 마감 24시간 전',
-          time ? 'TRIGGER:-PT24H' : 'TRIGGER;VALUE=DATE-TIME:' + stamp(new Date(at(value) - DAY)), 'END:VALARM');
-      }
-      lines.push('END:VEVENT');
-    }
-    lines.push('END:VCALENDAR');
-    return lines.map(fold).join('\r\n') + '\r\n';
-  }
-
-  return { today, weekday, period, move, labels, active, at, valid, events, reminders, progress, ics };
+  return { today, weekday, period, move, labels, active, at, valid, events, reminders, timing, progress };
 })(typeof module !== 'undefined' ? require('./deadline') : JasoDeadline,
   typeof module !== 'undefined' ? require('./writing') : JasoWriting);
 

@@ -1,5 +1,7 @@
 # 자소서랍 코드 구조
 
+화면 변경은 [자소서랍 디자인 원칙](DESIGN.md)을 따른다.
+
 홈 제목은 히조이 600, 24px 인사말로 표시한다. 펼친 메뉴와 접힌 메뉴는 같은 순서로 만든다. 보관함의 만료 일정은 오늘부터 내년 같은 날까지 포함하며 2월 29일이라면 다음 해 2월 말까지다. 홈 알림은 만료 전 90일부터 만료 후 30일까지 유지한다.
 
 | 변경할 기능 | 관련 파일 |
@@ -12,7 +14,7 @@
 | 자동 저장·충돌·종료 | [editor-save.js](public/editor-save.js)에서 저장 순서와 화면 명령을 관리한다. |
 | 임시본과 수정 기록 | [임시본 저장](public/draft-store.js), [복구 후보 비교와 복구](public/editor-recovery.js), [문항 기록과 미전송 재시도](public/editor-history.js) |
 | 지원서와 문항 검증 | [project-schema.js](public/project-schema.js)의 공통 규칙을 서버·동기화·핸드폰 쪽지·임시본·공유 파일에 적용한다. 공유 양식에는 저장 전 ID가 없다. |
-| 지원 일정 | [일정과 분량 계산·달력 파일](public/schedule.js), [달력 화면·마감 알림](public/calendar.js) |
+| 지원 일정 | [일정과 문항별 분량 계산](public/schedule.js), [달력 화면·마감 알림](public/calendar.js) |
 | 전체 ZIP 백업 | [생성](backup.js), [요청별 임시 파일](backup-api.js), [검사·비교·선택 복구](backup-inspect.js), [백업 화면](public/backup-view.js) |
 | 오른쪽 탭 구성·제목·아이콘·화면 연결 | [editor-tools.js](public/editor-tools.js)의 `tools` |
 | 소재 창고와 문항에 연결하는 소재 | [materials.js](public/materials.js) |

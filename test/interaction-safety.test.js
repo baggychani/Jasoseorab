@@ -237,6 +237,25 @@ test('빈 보관함에는 검색창과 홈 이동 버튼 없이 안내만 남긴
   assert.equal(S.archiveQuery, '');
 });
 
+test('왼쪽 메뉴는 접거나 모든 지원서를 보관해도 보관함과 답변 검색을 따로 넣지 않는다', () => {
+  const { ctx, run, nodes, S } = page();
+  Object.assign(ctx, {
+    LOGO: '', PhoneNotes: { button: noop }, syncCardHTML: noop, toolIcon: noop, liveItems: () => [],
+  });
+  nodes['#nav'] = {};
+  S.projects = [{ id: 'p', archivedAt: 1 }];
+  run(script('home'));
+  for (const compact of [false, true]) {
+    S.prefs.navHidden = compact;
+    run('renderNav()');
+    const nav = nodes['#nav'].innerHTML;
+    assert.doesNotMatch(nav, /href="#\/(archive|search)"/);
+    for (const view of ['', 'calendar', 'specs', 'materials', 'trash']) {
+      assert.ok(nav.includes(`href="#/${view}"`));
+    }
+  }
+});
+
 test('목록에서 보관과 해제는 선택한 지원서에만 적용하고 편집기와 고정을 유지한다', async () => {
   const { ctx, run, nodes, S, actions, p, b } = settingsPage();
   const current = S.current, saved = [];
@@ -258,7 +277,7 @@ test('목록에서 보관과 해제는 선택한 지원서에만 적용하고 �
   await actions['archive-project'](target);
   assert.deepEqual(saved, [b]);
   assert.ok(b.archivedAt > 0);
-  assert.match(nodes['#nav'].innerHTML, /href="#\/archive"/);
+  assert.doesNotMatch(nodes['#nav'].innerHTML, /href="#\/(archive|search)"/);
   assert.match(nodes['#nav'].innerHTML, /href="#\/p\/A"/);
   assert.doesNotMatch(nodes['#nav'].innerHTML, /href="#\/p\/B"/);
   await actions['unarchive-project'](target);

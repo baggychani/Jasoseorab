@@ -25,18 +25,23 @@ test('윤일에 시작한 1년은 다음 해 2월 말에 끝난다', () => {
   assert.deepEqual(schedule(list, new Date(2024, 1, 29)), [{ x: list[0], n: 365 }]);
 });
 
-test('홈의 만료 알림은 첫 지원서 작성 전과 모두 보관한 뒤에도 보인다', () => {
+function homePage() {
   const main = {}, S = { projects: [], specs: [{ id: 's', name: '예시', expires: '2024-03-31' }] };
   const ctx = vm.createContext({
     S, ACTIONS: {}, document: { addEventListener() {} }, $: key => key === '#main' ? main : null,
     SpecExpiry: { ...SpecExpiry, reminders: items => reminders(items, new Date(2024, 0, 1)) },
-    liveItems: key => S[key], esc: String, clearTimeout, UPLOAD_I: '', P_STATUS: {},
-    emptyArt: () => '', listRecoveryButton: () => '', fmtTime: () => '', toolIcon: () => '',
+    liveItems: key => S[key], esc: String, clearTimeout, P_STATUS: {},
+    listRecoveryButton: () => '', fmtTime: () => '', toolIcon: () => '',
   });
-  for (const name of ['specs', 'home']) {
+  for (const name of ['icons', 'specs', 'home']) {
     vm.runInContext(fs.readFileSync(require.resolve('../public/' + name + '.js'), 'utf8'), ctx);
   }
   const render = vm.runInContext('renderHome', ctx);
+  return { S, main, render };
+}
+
+test('홈의 만료 알림과 보관함·검색 링크는 첫 지원서 작성 전과 모두 보관한 뒤에도 보인다', () => {
+  const { S, main, render } = homePage();
   for (const [projects, label] of [
     [[], /첫 지원서를 만들어 보세요/],
     [[{ archivedAt: 1 }], /모든 지원서를 보관했어요/],
@@ -45,6 +50,9 @@ test('홈의 만료 알림은 첫 지원서 작성 전과 모두 보관한 뒤�
     S.projects = projects;
     render();
     assert.match(main.innerHTML, label);
+    assert.equal(main.innerHTML.match(/href="#\/archive"/g)?.length, 1);
+    assert.equal(main.innerHTML.match(/href="#\/search"/g)?.length, 1);
+    assert.doesNotMatch(main.innerHTML, /type="search"/);
     assert.equal(main.innerHTML.match(/href="#\/specs\/s"/g)?.length, 1);
     assert.match(main.innerHTML, /D-90/);
   }
@@ -52,4 +60,15 @@ test('홈의 만료 알림은 첫 지원서 작성 전과 모두 보관한 뒤�
   S.specs[0].expires = '2024-04-01';
   render();
   assert.doesNotMatch(main.innerHTML, /home-recent|#\/specs\/s/);
+});
+
+test('홈은 지원서 제목 옆에서 보관함을 열고 최근 문항 다음에 전체 답변 검색을 둔다', () => {
+  const { S, main, render } = homePage();
+  S.projects = [{ id: 'p', name: '지원처', questions: [{ id: 'q', content: '답변', updatedAt: 1 }] }];
+  S.specs = [];
+  render();
+  const html = main.innerHTML;
+  assert.match(html, /지원서<\/h3>\s*<a [^>]*href="#\/archive"/);
+  assert.match(html, /최근 작성.*href="#\/p\/p\/q".*href="#\/search".*전체 답변 검색/s);
+  assert.doesNotMatch(html, /type="search"/);
 });

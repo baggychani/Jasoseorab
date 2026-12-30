@@ -426,7 +426,7 @@ mark { background: var(--warn-soft); color: inherit; padding: 0 1px; border-radi
   #nav { max-height: 125px; padding: 8px; }
 }
 @media (max-width: 550px) {
-  .nav-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px 0; }
+  .nav-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 0; }
   .nav-links a { padding: 4px 5px; gap: 6px; justify-content: center; white-space: nowrap; font-size: 13px; }
   .nav-links a > span:first-of-type { flex: none; }
   .nav-links .nav-icon { width: 20px; height: 20px; margin: 0; }

@@ -6,6 +6,8 @@ const ICON_PANEL_R = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none
 // 내비 아이콘 (선, currentColor)
 const navSvg = (d) => `<svg class="ni" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
 const NAV_I = {
+  archive: navSvg('<rect x="1.5" y="2" width="13" height="3.5" rx=".8"/><path d="M2.6 5.5v7a1.2 1.2 0 0 0 1.2 1.2h8.4a1.2 1.2 0 0 0 1.2-1.2v-7M6.3 8.5h3.4"/>'),
+  search: navSvg('<circle cx="6.9" cy="6.9" r="4.9"/><path d="m10.5 10.5 3.7 3.7"/>'),
   mat: navSvg('<rect x="2.5" y="5.3" width="11" height="8.2" rx="1.6"/><path d="M4.3 3.4h7.4M6.2 1.8h3.6M6 8.6h4"/>'),
   trash: navSvg('<path d="M2.6 4.3h10.8M6.3 4.3V2.8h3.4v1.5M3.9 4.3l.7 8.6a1.1 1.1 0 0 0 1.1 1h4.6a1.1 1.1 0 0 0 1.1-1l.7-8.6M6.6 7v4.2M9.4 7v4.2"/>'),
   download: navSvg('<path d="M8 2.3v7.6M4.9 7l3.1 3.1L11.1 7M2.8 11.2v1.3a1.2 1.2 0 0 0 1.2 1.2h8a1.2 1.2 0 0 0 1.2-1.2v-1.3"/>'),

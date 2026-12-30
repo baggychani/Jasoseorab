@@ -22,8 +22,6 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     { view: 'calendar', label: '마감 달력', short: '달력' },
     { view: 'specs', label: '자격·스펙', short: '스펙', count: true },
     { view: 'materials', label: '소재 창고', short: '소재', count: true },
-    { view: 'search', label: '답변 검색', short: '검색' },
-    { view: 'archive', label: '보관함' },
     { view: 'trash', label: '휴지통' },
   ];
 
@@ -39,14 +37,14 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     <path d="M8 3v3.6M16 3v3.6" stroke-width="2.1" stroke-linecap="round"/>
     <path d="M7 13.5h2m2 0h2m2 0h2M7 17h2m2 0h2" stroke="#4871cf" stroke-width="2.1"/>
   </svg>`;
-  const navIcon = view => view === 'calendar' ? calendarIcon : view === 'archive' ? archiveIcon : `<img class="nav-icon" src="/nav-${view}-24.png"
+  const navIcon = view => view === 'calendar' ? calendarIcon : `<img class="nav-icon" src="/nav-${view}-24.png"
     srcset="${[[36, 1.5], [48, 2], [72, 3]].map(([px, x]) => `/nav-${view}-${px}.png ${x}x`).join(', ')}" alt="" draggable="false">`;
 
   function navLinks(compact) {
     return navItems.map(({ view, label, short, count }) => {
       const href = view === 'home' ? '#/' : '#/' + view;
       const active = S.route.view === view ? 'active' : '';
-      const n = view === 'archive' ? S.projects.filter(p => p.archivedAt).length : count ? liveItems(view).length : null;
+      const n = count ? liveItems(view).length : null;
       const amount = view === 'calendar' ? '<span class="cal-indicator">마감 임박</span>' : n !== null && !compact ? `<span class="count">${n}</span>` : '';
       return `<a href="${href}" class="${compact ? 'rail-tab ' : ''}${active}" title="${label}">${navIcon(view)}<span>${compact && short ? short : label}</span>${amount}</a>`;
     }).join('');
@@ -86,7 +84,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
           </a>
             ${pinBtn(p)}
           </div>`;
-        }).join('') || (S.projects.length ? '<a class="nav-empty" href="#/archive">보관한 지원서 보기 →</a>' : '<p class="nav-empty">아직 지원서가 없습니다.</p>')}
+        }).join('') || '<p class="nav-empty">표시할 지원서가 없습니다.</p>'}
       </div>
       <div class="nav-foot">
         ${syncCardHTML()}
@@ -205,18 +203,20 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
     toast(done);
   }
 
+  const archiveLink = `<a class="home-link" href="#/archive">${NAV_I.archive}보관함</a>`;
+  const searchLink = `<a class="home-link" href="#/search">${NAV_I.search}전체 답변 검색</a>`;
+
   function emptyHome(reminders) {
-    const prompt = S.projects.length ? `
-      <section class="hero-empty">
-        ${archiveIcon}
-        <h2 class="es-h">모든 지원서를 보관했어요</h2>
-        <a class="btn" href="#/archive">보관함에서 보기 · ${S.projects.length}개</a>
-      </section>` : `
-      <section class="hero-empty">
+    const intro = S.projects.length ? `
+        <h2 class="es-h">모든 지원서를 보관했어요</h2>` : `
         ${emptyArt('home')}
         <h2 class="es-h">첫 지원서를 만들어 보세요</h2>
         <p>기관 이름과 문항을 붙여넣으면 문항이 자동으로 나뉘고,<br>분량 기준도 문항마다 맞출 수 있습니다.</p>
-        <button class="btn primary" data-act="new-project">+ 새 지원서</button>
+        <button class="btn primary" data-act="new-project">+ 새 지원서</button>`;
+    const prompt = `
+      <section class="hero-empty">
+        ${intro}
+        <div class="home-empty-links">${archiveLink}${searchLink}</div>
       </section>`;
     if (!reminders) return prompt;
     return `<div class="home-layout">
@@ -268,17 +268,18 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       ${ps.length ? `
       <div class="home-layout">
         <section>
-          <h3 class="sec-title">지원서</h3>
+          <div class="sec-title home-projects-head"><h3>지원서</h3>${archiveLink}</div>
           <div class="pcards">${ps.map(projectCard).join('')}</div>
         </section>
         <aside class="home-recent">
           <h3 class="sec-title">최근 작성</h3>
           <div class="recent-card">
-          ${recent.length ? `<ul class="recent-list">${recent.map(({ p, q, i }) => `
+          ${recent.length ? `<ul class="recent-list recent-answers">${recent.map(({ p, q, i }) => `
             <li><a href="#/p/${p.id}/${q.id}">
               <span class="pl-main">${i + 1}. ${esc(q.title || '제목 없음')}</span>
               <span class="pl-sub"><span class="rl-name">${esc(p.name)}</span><span class="rl-time">${fmtTime(q.updatedAt)}</span></span>
-            </a></li>`).join('')}</ul>` : '<p class="muted small">본문을 고치면 여기에 나옵니다.</p>'}
+            </a></li>`).join('')}</ul>` : '<p class="muted small">최근 작성한 답변이 없습니다.</p>'}
+          ${searchLink}
           ${reminders}
           </div>
         </aside>
@@ -411,7 +412,7 @@ const { renderHome, renderNav, renderArchive, HomeUndo } = (() => {
       ${other && writing ? item('project-beside', ICON_PANEL_R, '옆에 열기') : ''}
       <hr>
       ${p.archivedAt ? item('unarchive-project', toolIcon('undo'), '보관 해제') :
-        item('archive-project', navSvg('<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8.5h3"/>'), '보관')}`;
+        item('archive-project', NAV_I.archive, '보관')}`;
     const box = source.getBoundingClientRect();
     const atPointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
     menu.showPopover();

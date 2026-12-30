@@ -648,9 +648,11 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/update/window' && req.method === 'POST') {
       const id = searchParams.get('id');
       if (!/^[a-z0-9]{1,48}$/.test(id || '')) throw httpError(400, '잘못된 창 번호');
-      windowIcon?.(id, searchParams.has('closed'));
+      const closed = searchParams.has('closed');
+      windowIcon?.(id, closed);
       if (searchParams.has('retry')) updater?.check();
-      return send(res, 200, { enabled: !!updater, ...updater?.presence(id, searchParams.has('closed'), searchParams.get('ready')) });
+      const state = updater?.presence(id, closed, searchParams.get('ready'), searchParams.has('final'));
+      return send(res, 200, { enabled: !!updater, ...state });
     }
     if (pathname === '/api/update/apply' && req.method === 'POST') {
       const refused = updater ? updater.apply(searchParams.get('id'), searchParams.get('ticket'), searchParams.get('tag')) : '이 설치본은 자동으로 업데이트할 수 없어요.';

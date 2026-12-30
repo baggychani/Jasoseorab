@@ -94,6 +94,57 @@ test('창을 열면 바로 확인하되 자주 묻지 않고, 다른 창이 없�
   assert.equal(restarts.length, 2);
 });
 
+async function pendingUpdate(now = () => 0) {
+  const restarts = [];
+  const updater = createUpdater({
+    now, log() {}, restart: job => restarts.push(job.tag),
+    latest: async () => 'v2', store: { prepare: async tag => ({ tag }) },
+  });
+  await updater.check();
+  return { updater, restarts };
+}
+
+test('종료한 창의 상태 보고가 뒤늦게 와도 새 창에서 즉시 업데이트할 수 있다', async () => {
+  const { updater, restarts } = await pendingUpdate();
+  updater.presence('old');
+  updater.presence('old', true, '', true);
+  updater.presence('new');
+  updater.presence('old');
+  updater.presence('old', false, 'previous');
+  assert.equal(updater.apply('new', 'current', 'v2'), null);
+  assert.deepEqual(restarts, ['v2']);
+});
+
+test('최초 보고보다 먼저 종료한 창은 무시하고 구버전에서 다시 열린 창의 저장은 기다린다', async () => {
+  const { updater, restarts } = await pendingUpdate();
+  updater.presence('gone', true, '', true);
+  updater.presence('gone');
+  updater.presence('main');
+  updater.presence('legacy', false, 'current');
+  updater.presence('legacy', true);
+  updater.presence('legacy');
+  assert.ok(updater.apply('main', 'current', 'v2'));
+  assert.deepEqual(restarts, []);
+  updater.presence('legacy', false, 'current');
+  assert.equal(updater.apply('main', 'current', 'v2'), null);
+  assert.deepEqual(restarts, ['v2']);
+});
+
+test('마지막 창 종료 뒤 늦게 도착한 저장 보고가 나중에 설치를 막지 않는다', async () => {
+  let now = 0;
+  const { updater, restarts } = await pendingUpdate(() => now);
+  updater.presence('last');
+  updater.presence('last', true, '', true);
+  updater.presence('last', false, 'previous');
+  now = 9999;
+  updater.tick();
+  assert.deepEqual(restarts, []);
+  now = 10000;
+  updater.tick();
+  updater.tick();
+  assert.deepEqual(restarts, ['v2']);
+});
+
 test('절전에서 깨어난 직후에는 열려 있던 창을 닫힌 것으로 보지 않는다', async () => {
   let now = 0;
   const restarts = [];

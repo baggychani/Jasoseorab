@@ -77,14 +77,20 @@ function releaseStore(cwd) {
   return { prepare, apply };
 }
 
-// 기기 연동 잠금과 독립적으로 창마다 사용 여부를 확인한다. 강제 종료된 창은 3분 뒤 만료된다.
+// 브라우저에서 수명을 확인할 수 없는 창은 마지막 보고 후 3분간 보호한다.
+const WINDOW_TIMEOUT = 180000;
 function createUpdater({ store, log, restart, latest = latestTag, now = Date.now, failure = null }) {
   const windows = new Map();
   const ready = new Map();
+  const retired = new Map();
   const started = now();
   let lastTick = now(), lastRequest = now(), lastCheck = -Infinity, pending = null, busy = false, openedOnce = false;
   function activity() { lastRequest = now(); }
-  function presence(id, closed, ticket = '') {
+  function presence(id, closed, ticket = '', final = false) {
+    // 종료 신호보다 늦게 온 보고로 창이 되살아나지 않게 한다.
+    // 구버전은 뒤로 가기로 돌아왔을 때 같은 번호로 다시 연결한다.
+    if (closed && final) retired.set(id, now());
+    if (retired.has(id)) closed = true;
     const opened = !closed && !windows.has(id);
     if (opened) openedOnce = true;
     if (closed) { windows.delete(id); ready.delete(id); }
@@ -114,7 +120,9 @@ function createUpdater({ store, log, restart, latest = latestTag, now = Date.now
     } finally { busy = false; }
   }
   function expire() {
-    for (const [id, seen] of windows) if (now() - seen >= 180000) { windows.delete(id); ready.delete(id); }
+    const time = now();
+    for (const [id, seen] of windows) if (time - seen >= WINDOW_TIMEOUT) { windows.delete(id); ready.delete(id); }
+    for (const [id, ended] of retired) if (time - ended >= WINDOW_TIMEOUT) retired.delete(id);
   }
   // 화면에서 "지금 업데이트"를 눌렀을 때. 다른 창에는 저장하지 않은 글이 있을 수 있어 닫힌 뒤에만 시작한다.
   function apply(id, ticket, tag) {

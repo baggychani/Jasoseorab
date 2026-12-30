@@ -1,9 +1,56 @@
 'use strict';
+// 브라우저가 창 수명 동안만 유지하는 잠금으로 종료 신호 누락을 보완한다.
+// 같은 저장소에 잠금을 얻은 기록이 있는 창만 확인한다. 다른 브라우저나
+// 구버전 창은 잠금 목록에 없어도 서버의 저장 확인을 그대로 거친다.
+const UpdateWindows = (() => {
+  const prefix = 'js-update-window:';
+  const url = id => '/api/update/window?id=' + id;
+  const end = id => url(id) + '&closed&final';
+
+  async function reconcile(id) {
+    try {
+      if (!navigator.locks?.query) return;
+      // 잠금 조회 중 새로 열린 창이 후보에 들어가지 않도록 기록부터 읽는다.
+      const others = Object.keys(localStorage).filter(key => key.startsWith(prefix) && key !== prefix + id);
+      if (!others.length) return;
+      const { held } = await navigator.locks.query();
+      const alive = new Set(held.map(lock => lock.name));
+      if (!alive.has(prefix + id)) return;
+      await Promise.all(others.map(async key => {
+        const other = key.slice(prefix.length);
+        if (alive.has(key) || !/^[a-z0-9]{1,48}$/.test(other)) return;
+        const res = await fetch(end(other), { method: 'POST', signal: AbortSignal.timeout(2000) });
+        if (res.ok) localStorage.removeItem(key);
+      }));
+    } catch { /* 저장소·잠금·통신을 확인할 수 없으면 창을 임의로 제외하지 않는다. */ }
+  }
+
+  function open(id) {
+    let closed = false, release;
+    const untilClosed = new Promise(resolve => { release = resolve; });
+    try {
+      if (navigator.locks?.query) navigator.locks.request(prefix + id, () => {
+        if (closed) return;
+        localStorage.setItem(prefix + id, '1');
+        reconcile(id);
+        return untilClosed;
+      }).catch(() => {});
+    } catch { /* Web Locks를 지원하지 않아도 기존 종료 통지는 보낸다. */ }
+    return () => {
+      closed = true;
+      release();
+      navigator.sendBeacon(end(id));
+    };
+  }
+  return { open, reconcile, url };
+})();
+
 // ---------- 업데이트 창 ----------
 // 창을 열면 서버가 새 버전을 확인하고 설치 파일까지 받아 둔다. 준비되면 여기서 묻고, 누르면 저장한 뒤 설치한다.
 // 기기 연동 가림막에 멈춘 창에서도 업데이트할 수 있게 그 위에 띄운다.
 function watchUpdates() {
-  const id = uid(), url = '/api/update/window?id=' + id, opened = Date.now();
+  const opened = Date.now();
+  let id, url, closeWindow;
   const LATER = 'js-update-later', channel = new BroadcastChannel('jasoseorab-install');
   let interacted = false, prompted = false, failure = '', summary = '', ticket = '', refused = '';
   const markWork = e => { if (e.isTrusted) interacted = true; };
@@ -13,12 +60,15 @@ function watchUpdates() {
   let timer, enabled = true, tag = null, box = null, installing = false;
 
   async function report(retry = false) {
+    if (!closeWindow) return;
+    const reporting = id;
     clearTimeout(timer);
     let wait = 30000;
     try {
       const res = await fetch(url + (retry === true ? '&retry' : ''), { method: 'POST' });
       if (res.ok) {
         const state = await res.json();
+        if (!closeWindow || reporting !== id || installing) return;
         enabled = state.enabled;
         if (state.checking) wait = 1500;
         tag = state.pending;
@@ -34,7 +84,7 @@ function watchUpdates() {
         }
       }
     } catch { /* 일시적인 연결 실패는 다음 확인 때 재시도 */ }
-    if (enabled && !installing) timer = setTimeout(report, wait);
+    if (enabled && !installing && closeWindow && reporting === id) timer = setTimeout(report, wait);
   }
 
   function claimPrompt() {
@@ -129,7 +179,7 @@ function watchUpdates() {
   }
 
   channel.onmessage = async ({ data }) => {
-    if (data.id === id) return;
+    if (!closeWindow || data.id === id) return;
     if (data.kind === 'prepare' && !installing) {
       installing = true;
       ticket = data.ticket;
@@ -137,9 +187,11 @@ function watchUpdates() {
       progress('다른 창과 함께 저장하는 중');
       try {
         await flush();
+        if (!closeWindow || ticket !== data.ticket) return;
         const res = await fetch(url + '&ready=' + ticket, { method: 'POST' });
         if (!res.ok) throw new Error('다른 창의 저장을 확인하지 못했어요.');
       } catch (e) {
+        if (!closeWindow || ticket !== data.ticket) return;
         channel.postMessage({ kind: 'refused', ticket, id, error: e.message });
         installing = false;
         hide();
@@ -167,6 +219,7 @@ function watchUpdates() {
       await flush();
       const before = await ping();
       if (!before) throw new Error('서버를 확인할 수 없어요.');
+      await UpdateWindows.reconcile(id);
       channel.postMessage({ kind: 'prepare', id, ticket });
       const end = Date.now() + 10000;
       while (true) {
@@ -174,8 +227,10 @@ function watchUpdates() {
         const res = await fetch('/api/update/apply?' + new URLSearchParams({ id, ticket, tag }), { method: 'POST' });
         if (res.ok) break;
         const data = await res.json();
-        if (Date.now() >= end || !data.error?.startsWith('다른 자소서랍 창')) throw new Error(data.error);
+        if (!data.error?.startsWith('다른 자소서랍 창')) throw new Error(data.error);
+        if (Date.now() >= end) throw new Error('다른 창이 열려 있다면 저장하고 닫아 주세요. 이미 닫았다면 잠시 후 다시 시도해 주세요.');
         await new Promise(resolve => setTimeout(resolve, 350));
+        await UpdateWindows.reconcile(id);
       }
       channel.postMessage({ kind: 'install', id, ticket, boot: before.boot });
       progress('설치하는 중 · 끝나면 자동으로 다시 열려요');
@@ -202,12 +257,19 @@ function watchUpdates() {
   }
 
   ACTIONS['update-open'] = () => { if (!box) { if (failure) showFailure(); else if (tag) ask(); } };
+  function connect() {
+    id = uid();
+    url = UpdateWindows.url(id);
+    closeWindow = UpdateWindows.open(id);
+    report();
+  }
   window.addEventListener('pagehide', () => {
     clearTimeout(timer);
-    navigator.sendBeacon(url + '&closed');
+    closeWindow?.();
+    closeWindow = null;
   });
-  window.addEventListener('pageshow', e => { if (e.persisted) report(); });
-  report();
+  window.addEventListener('pageshow', e => { if (e.persisted && !closeWindow) connect(); });
+  connect();
 }
 
 function restoreUpdateForm() {
